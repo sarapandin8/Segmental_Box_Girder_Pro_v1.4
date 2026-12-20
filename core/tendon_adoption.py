@@ -79,6 +79,10 @@ def build_tendon_source_trace(tendon_layout: dict[str, Any] | None, model: dict[
         if isinstance(candidate, list):
             prior_rows.extend(row for row in candidate if isinstance(row, dict))
     prior_by_label = {str(row.get("Source table", "")): row for row in prior_rows}
+    # A locked snapshot must retain its original workbook/worksheet trace when
+    # a different working workbook is uploaded. Prefer its own immutable trace;
+    # old JSON snapshots without a trace still use the existing fallback.
+    locked_snapshot = model is tl.get("adopted_model")
 
     row_specs = [
         ("General", "general_rows", "general", "Tendon, area, material, jack-from, force trace"),
@@ -96,6 +100,13 @@ def build_tendon_source_trace(tendon_layout: dict[str, Any] | None, model: dict[
             fallback_count = len(model.get("tendons", []) or [])
         elif label in {"Vertical", "Horizontal"}:
             fallback_count = len(model.get("profile_rows", []) or [])
+        if locked_snapshot and prior.get("Filename") not in (None, "", "-", "—"):
+            meta = {
+                "filename": prior.get("Filename"),
+                "sha256_12": prior.get("File SHA-256 (12)"),
+                "worksheet": prior.get("Worksheet"),
+            }
+            records = []
         try:
             prior_count = int(prior.get("Imported rows") or 0)
         except (TypeError, ValueError):
@@ -104,6 +115,9 @@ def build_tendon_source_trace(tendon_layout: dict[str, Any] | None, model: dict[
 
         filename = _source_metadata_text(meta.get("filename")) or _source_metadata_text(prior.get("Filename"))
         sha12 = _source_metadata_text(meta.get("sha256_12")) or _source_metadata_text(prior.get("File SHA-256 (12)"))
+        worksheet = _source_metadata_text(meta.get("worksheet"))
+        if not meta:
+            worksheet = _source_metadata_text(prior.get("Worksheet"))
 
         if row_count <= 0:
             status = "MISSING"
@@ -119,6 +133,7 @@ def build_tendon_source_trace(tendon_layout: dict[str, Any] | None, model: dict[
                 "Source table": label,
                 "Imported rows": row_count,
                 "Filename": filename or "-",
+                "Worksheet": worksheet or "-",
                 "File SHA-256 (12)": sha12 or "-",
                 "Role": role,
                 "Status": status,
@@ -131,6 +146,7 @@ def build_tendon_source_trace(tendon_layout: dict[str, Any] | None, model: dict[
             "Source table": "BridgeObj mapping",
             "Imported rows": len(imported_objs),
             "Filename": ", ".join(imported_objs) if imported_objs else "-",
+            "Worksheet": "-",
             "File SHA-256 (12)": "-",
             "Role": f"Mapped to active BridgeObj = {model.get('active_bridge_object', tl.get('active_bridge_object', '-'))}",
             "Status": "MAPPED" if model.get("mapped_to_active_bridge_object") and len(imported_objs) > 1 else ("MATCH" if imported_objs else "PENDING"),

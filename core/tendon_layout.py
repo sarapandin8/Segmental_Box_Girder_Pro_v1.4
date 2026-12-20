@@ -9,6 +9,7 @@ figures, prestress-loss summaries, and QA checks.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from io import BytesIO, StringIO
 import re
 from typing import Any, Iterable
@@ -186,6 +187,159 @@ def read_tendon_vertical_table(source: Any, filename: str | None = None) -> pd.D
 
 def read_tendon_horizontal_table(source: Any, filename: str | None = None) -> pd.DataFrame:
     return normalize_tendon_profile_rows(source, filename, profile="horizontal")
+
+
+@dataclass(frozen=True)
+class TendonWorkbook:
+    """Three normalized tables from one unmodified CSiBridge workbook."""
+
+    tables: dict[str, pd.DataFrame]
+    worksheets: dict[str, str]
+    bridge_object: str
+    filename: str
+    sha256_12: str
+
+    def project_import_rows(self) -> dict[str, Any]:
+        """Prepare all three row sets and provenance without mutating a project."""
+        return {
+            **{f"{kind}_rows": frame.to_dict("records") for kind, frame in self.tables.items()},
+            "source_meta": {
+                kind: {
+                    "filename": self.filename,
+                    "worksheet": self.worksheets[kind],
+                    "rows": len(frame),
+                    "sha256_12": self.sha256_12,
+                }
+                for kind, frame in self.tables.items()
+            },
+        }
+
+
+_WORKBOOK_TENDON_TABLES = {
+    "general": (REQUIRED_GENERAL_COLUMNS, {"TendonArea": "m2", "Force": "kn"}),
+    "vertical": (REQUIRED_VERTICAL_COLUMNS | {"SegType"}, {"TendonDist": "m", "VertOff": "m"}),
+    "horizontal": (REQUIRED_HORIZONTAL_COLUMNS | {"SegType"}, {"TendonDist": "m", "HorizOff": "m"}),
+}
+
+
+def _find_workbook_header(raw: pd.DataFrame, required: set[str]) -> int | None:
+    for i, row in raw.iterrows():
+        values = {str(value).strip() for value in row.dropna()}
+        if required.issubset(values):
+            return int(i)
+    return None
+
+
+def _validate_workbook_table(
+    raw: pd.DataFrame, kind: str, sheet: str, header: int,
+) -> pd.DataFrame:
+    required, units = _WORKBOOK_TENDON_TABLES[kind]
+    columns = [str(value).strip() for value in raw.iloc[header].tolist()]
+    if any(columns.count(col) != 1 for col in required):
+        raise ValueError(f"{sheet}: duplicate required column.")
+    if header + 1 >= len(raw):
+        raise ValueError(f"{sheet}: missing CSiBridge units row. Export using kN, m, C.")
+    for col, expected in units.items():
+        actual = str(raw.iloc[header + 1, columns.index(col)]).strip().lower()
+        actual = actual.replace("²", "2").replace("^", "").replace(" ", "")
+        if actual != expected:
+            raise ValueError(f"{sheet}: {col} unit must be {expected}; found {actual!r}. Export using kN, m, C.")
+    # Check source rows before the existing normalizer can drop invalid values.
+    # The CSI export has only one units row, followed by the full data.
+    rows = raw.iloc[header + 2 :].dropna(how="all").copy()
+    rows.columns = columns
+    if rows.empty:
+        raise ValueError(f"{sheet}: no tendon data rows.")
+    for col in required - set(units):
+        values = rows[col].fillna("").astype(str).str.strip()
+        if values.eq("").any() or values.str.lower().isin({"text", "nan", "none"}).any():
+            raise ValueError(f"{sheet}: missing or invalid {col} value.")
+    for col in units:
+        numbers = pd.to_numeric(rows[col], errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(numbers).all():
+            raise ValueError(f"{sheet}: missing or non-numeric {col} value.")
+        if col in {"TendonArea", "Force"} and (numbers <= 0).any():
+            raise ValueError(f"{sheet}: {col} must be positive.")
+        if col == "TendonDist" and (numbers < 0).any():
+            raise ValueError(f"{sheet}: TendonDist must be non-negative.")
+    if kind == "general":
+        if "LoadType" in rows.columns and not rows["LoadType"].fillna("").astype(str).str.strip().str.lower().eq("force").all():
+            raise ValueError(f"{sheet}: this import expects LoadType = Force (kN).")
+        normalized = normalize_general_tendon_rows(raw)
+        keys = ["BridgeObj", "Tendon"]
+    else:
+        normalized = normalize_tendon_profile_rows(raw, profile=kind)
+        keys = ["BridgeObj", "Tendon", "TendonDist"]
+    if len(normalized) != len(rows):
+        raise ValueError(f"{sheet}: normalization lost source rows; check the original export.")
+    if normalized.duplicated(keys).any():
+        raise ValueError(f"{sheet}: duplicate tendon or station key; review the export.")
+    return normalized
+
+
+def read_tendon_workbook(source: Any, filename: str | None = None) -> TendonWorkbook:
+    """Identify CSI tendon worksheets by unique header signatures, independent of order/name.
+
+    Import is all-or-nothing: wrong units, duplicate/missing tables or inconsistent
+    tendon keys raise before any project data is modified. Non-tendon worksheets
+    (including Program Control) are not imported.
+    """
+    data = _read_bytes(source)
+    name = filename or getattr(source, "name", "") or "CSiBridge tendon workbook.xlsx"
+    if not data:
+        raise ValueError("The workbook is empty.")
+    found: dict[str, tuple[str, int]] = {}
+    tables: dict[str, pd.DataFrame] = {}
+    with pd.ExcelFile(BytesIO(data)) as excel:
+        for sheet in excel.sheet_names:
+            # CSI headers appear near the top; do not load unrelated sheet data.
+            preview = excel.parse(sheet_name=sheet, header=None, nrows=12)
+            matches = [
+                (kind, header)
+                for kind, (required, _) in _WORKBOOK_TENDON_TABLES.items()
+                if (header := _find_workbook_header(preview, required)) is not None
+            ]
+            if len(matches) > 1:
+                raise ValueError(f"{sheet}: ambiguous tendon table headers.")
+            if not matches:
+                continue
+            kind, header = matches[0]
+            if kind in found:
+                raise ValueError(f"Duplicate {kind} worksheets: {found[kind][0]} and {sheet}.")
+            found[kind] = (sheet, header)
+        missing = [kind for kind in _WORKBOOK_TENDON_TABLES if kind not in found]
+        if missing:
+            raise ValueError("Missing required tendon worksheet(s): " + ", ".join(missing) + ". Select CSiBridge tables 11, 12 and 13.")
+        for kind in _WORKBOOK_TENDON_TABLES:
+            sheet, header = found[kind]
+            raw = excel.parse(sheet_name=sheet, header=None)
+            tables[kind] = _validate_workbook_table(raw, kind, sheet, header)
+
+    objects = {str(obj) for frame in tables.values() for obj in frame["BridgeObj"].unique()}
+    if len(objects) != 1:
+        raise ValueError("Multiple or inconsistent BridgeObj values: " + ", ".join(sorted(objects)) + ". Export one bridge object/span at a time.")
+    general_keys = set(zip(tables["general"]["BridgeObj"], tables["general"]["Tendon"]))
+    for kind in ("vertical", "horizontal"):
+        profile = tables[kind]
+        profile_keys = set(zip(profile["BridgeObj"], profile["Tendon"]))
+        if profile_keys != general_keys:
+            missing_names = sorted(name for _, name in general_keys - profile_keys)
+            extra_names = sorted(name for _, name in profile_keys - general_keys)
+            raise ValueError(f"{kind.capitalize()} tendon identities do not match General (missing: {missing_names}; extra: {extra_names}).")
+        if (profile.groupby(["BridgeObj", "Tendon"])["TendonDist"].nunique() < 2).any():
+            raise ValueError(f"{kind.capitalize()}: each tendon needs at least two distinct stations.")
+    v_limits = tables["vertical"].groupby(["BridgeObj", "Tendon"])["TendonDist"].agg(["min", "max"])
+    h_limits = tables["horizontal"].groupby(["BridgeObj", "Tendon"])["TendonDist"].agg(["min", "max"])
+    if not np.allclose(v_limits.to_numpy(), h_limits.reindex(v_limits.index).to_numpy(), atol=1e-6, rtol=0):
+        raise ValueError("Vertical and horizontal tendon start/end stations do not match. Review the export before importing.")
+
+    return TendonWorkbook(
+        tables=tables,
+        worksheets={kind: found[kind][0] for kind in _WORKBOOK_TENDON_TABLES},
+        bridge_object=next(iter(objects)),
+        filename=str(name),
+        sha256_12=hashlib.sha256(data).hexdigest()[:12],
+    )
 
 
 def _interp_profile(df: pd.DataFrame, tendon: str, value_col: str, x_m: float) -> float | None:

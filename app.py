@@ -129,6 +129,8 @@ from core.tendon_layout import (
     read_tendon_general_table,
     read_tendon_vertical_table,
     read_tendon_horizontal_table,
+    read_tendon_workbook,
+    TendonWorkbook,
     tendon_model_to_frames,
     tendon_model_to_profile_frame,
     tendon_model_to_station_match_frame,
@@ -3953,6 +3955,39 @@ def _parse_and_store_tendon_file(uploaded: Any, kind: str) -> None:
         st.success(f"Imported Horizontal tendon profile table: {len(df)} rows.")
 
 
+def _apply_tendon_workbook(workbook: TendonWorkbook) -> dict[str, Any]:
+    """Build and validate a complete working model before replacing any rows."""
+    tl = D.setdefault("tendon_layout", {})
+    project_obj = str(D["project"].get("bridge_object", "") or "").strip()
+    if not project_obj or workbook.bridge_object != project_obj:
+        raise ValueError("Workbook BridgeObj must match the active project span (2.1 Bridge Description).")
+    new_rows = workbook.project_import_rows()
+    model = build_tendon_layout_model(
+        workbook.tables["general"],
+        workbook.tables["vertical"],
+        workbook.tables["horizontal"],
+        active_bridge_object=project_obj,
+        map_to_active_bridge_object=False,
+        y_t_from_top_m=float(D["section"].get("yt_from_top_m", 0.0)),
+    )
+    if not model.get("valid") or model.get("dp_avg_midspan_m") is None:
+        raise ValueError("The imported tendon model is incomplete; the current source was not changed.")
+    model["model_fingerprint"] = tendon_model_fingerprint(model)
+    model["source_trace_rows"] = build_tendon_source_trace(
+        {**new_rows, "active_bridge_object": project_obj}, model
+    )
+    # Commit all three normalized tables and their trace together. The downstream
+    # adopted snapshot is intentionally untouched; existing adoption gates apply.
+    tl.update({
+        **new_rows,
+        "active_bridge_object": project_obj,
+        "map_bridge_objects_to_active": False,
+        "active_bridge_object_source": "Matched CSiBridge workbook BridgeObj",
+        "model": model,
+    })
+    return model
+
+
 def _build_and_store_tendon_model() -> dict[str, Any]:
     tl = D.setdefault("tendon_layout", {})
     general = _df_from_records(tl.get("general_rows", []))
@@ -4315,6 +4350,8 @@ def _tendon_auto_adopt_ready(model: dict[str, Any]) -> bool:
     replace the locked snapshot.
     """
     if not isinstance(model, dict) or not model.get("valid"):
+        return False
+    if str(model.get("active_bridge_object") or "").strip() != _project_active_bridge_object():
         return False
     stressing = build_tendon_stressing_basis_summary(model)
     if not stressing.get("ready"):
@@ -7044,6 +7081,77 @@ def _apply_imported_tendon_summary_to_prestress(model: dict[str, Any]) -> None:
     _adopt_working_tendon_model(model)
 
 
+def _render_tendon_csibridge_source_guide() -> None:
+    """Keep the verified CSiBridge source path beside the import controls."""
+    with st.container(border=True):
+        st.markdown("#### CSiBridge · Tendon data export")
+        st.markdown(
+            "**CSiBridge menu:** Orb / File → Export → Excel → Model Definition → "
+            "Bridge Data → Bridge Object Data. "
+            "Select these three tables in the same export:"
+        )
+        st.markdown(
+            "- **Bridge Object Definitions 11 - Prestress 1 - General**\n"
+            "- **Bridge Object Definitions 12 - Prestress 2 - Vertical Layout**\n"
+            "- **Bridge Object Definitions 13 - Prestress 3 - Horizontal Layout**"
+        )
+        st.markdown(
+            "**Units:** kN, m, C (area m²; force kN; distance and offsets m). "
+            "Export one bridge object/span per workbook. Check the object selection before exporting."
+        )
+        st.caption(
+            "Save the original Excel workbook with all three worksheets; do not rename sheets, "
+            "remove header/unit rows or change the format. Program Control and other unrelated sheets are ignored."
+        )
+        st.markdown("[CSiBridge help — Excel export](https://docs.csiamerica.com/help-files/csibridge/Orb/Export/Export_Excel.htm)")
+
+
+def _render_tendon_workbook_import() -> None:
+    uploaded = st.file_uploader(
+        "CSiBridge tendon workbook (.xlsx / .xls)",
+        type=["xlsx", "xls"],
+        key=f"tendon_workbook_upload_{_project_widget_epoch()}",
+        help="One Excel workbook containing CSiBridge bridge-object prestress tables 11, 12 and 13.",
+    )
+    if uploaded is None:
+        st.caption("Select one original workbook; the app locates the three required worksheets automatically.")
+        return
+    try:
+        workbook = read_tendon_workbook(uploaded, uploaded.name)
+    except Exception as exc:  # noqa: BLE001 - malformed workbooks must leave existing source intact.
+        st.error(f"Workbook not imported: {exc}")
+        return
+    st.success("All three tendon worksheets found · source units and tendon identities verified.")
+    show_engineering_table(pd.DataFrame([
+        {"Table": kind.capitalize(), "Worksheet": workbook.worksheets[kind], "Rows": len(frame)}
+        for kind, frame in workbook.tables.items()
+    ]))
+    project_obj = str(D["project"].get("bridge_object", "") or "").strip()
+    match = bool(project_obj and workbook.bridge_object == project_obj)
+    st.caption(f"Workbook BridgeObj: {workbook.bridge_object} · Active project: {project_obj or '—'}")
+    station_max = float(workbook.tables["vertical"]["TendonDist"].max())
+    st.caption(
+        f"Maximum tendon station: {station_max:.3f} m · Project span: {float(D['project'].get('span_m') or 0):.3f} m. "
+        "Review geometry if these references differ; the workbook does not change project dimensions."
+    )
+    st.caption("Imported Force is retained for trace; design jacking force remains on the existing 0.75 fpu × Aps basis.")
+    if not match:
+        st.warning(
+            "BridgeObj mismatch: confirm the correct span in 2.1 Bridge Description "
+            "(Bridge object / span), then return here. This workbook will not be silently mapped to another span."
+        )
+    if st.button(
+        "Import workbook and build tendon model", type="primary", use_container_width=True,
+        disabled=not match, key=f"tendon_workbook_apply_{_project_widget_epoch()}",
+    ):
+        try:
+            _apply_tendon_workbook(workbook)
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Workbook not imported: {exc}")
+        else:
+            st.rerun()
+
+
 def render_tendon_layout_reference() -> None:
     section_title("2.4 Tendon Layout Reference")
     tl = D.setdefault("tendon_layout", {})
@@ -7107,6 +7215,7 @@ def render_tendon_layout_reference() -> None:
 
     if selected_tendon_reference_tab == "Import / Mapping":
         subsection_title("Tendon import / mapping")
+        _render_tendon_csibridge_source_guide()
         preview_model = tl.get("model") if isinstance(tl.get("model"), dict) else {}
         adopted_now = _active_adopted_tendon_model()
         working_matches_adopted = bool(preview_model.get("valid") and adopted_now and _tendon_working_matches_adopted(preview_model))
@@ -7117,31 +7226,43 @@ def render_tendon_layout_reference() -> None:
                 unsafe_allow_html=True,
             )
             show_update_controls = _trace_toggle("Update / replace tendon source")
+        legacy_import = False
         if show_update_controls:
             if working_matches_adopted:
                 st.warning("You are opening source replacement controls. Refreshing the working model does not update the adopted design source unless the changed model is reviewed and adopted.")
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                gen = st.file_uploader("General tendon table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key="tendon_general_upload")
-                if gen is not None:
-                    try:
-                        _parse_and_store_tendon_file(gen, "general")
-                    except Exception as exc:  # noqa: BLE001
-                        st.error(f"Could not import General tendon table: {exc}")
-            with c2:
-                vert = st.file_uploader("Vertical layout table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key="tendon_vertical_upload")
-                if vert is not None:
-                    try:
-                        _parse_and_store_tendon_file(vert, "vertical")
-                    except Exception as exc:  # noqa: BLE001
-                        st.error(f"Could not import Vertical tendon table: {exc}")
-            with c3:
-                horiz = st.file_uploader("Horizontal layout table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key="tendon_horizontal_upload")
-                if horiz is not None:
-                    try:
-                        _parse_and_store_tendon_file(horiz, "horizontal")
-                    except Exception as exc:  # noqa: BLE001
-                        st.error(f"Could not import Horizontal tendon table: {exc}")
+            import_mode = st.radio(
+                "Tendon input source",
+                ["Single Excel workbook", "Separate files (legacy)"],
+                horizontal=True,
+                key=f"tendon_import_mode_{_project_widget_epoch()}",
+            )
+            legacy_import = import_mode == "Separate files (legacy)"
+            if not legacy_import:
+                _render_tendon_workbook_import()
+            else:
+                st.caption("Legacy mode: export one table per file. Only the first worksheet is read in each Excel file.")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    gen = st.file_uploader("General tendon table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key=f"tendon_general_upload_{_project_widget_epoch()}")
+                    if gen is not None:
+                        try:
+                            _parse_and_store_tendon_file(gen, "general")
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"Could not import General tendon table: {exc}")
+                with c2:
+                    vert = st.file_uploader("Vertical layout table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key=f"tendon_vertical_upload_{_project_widget_epoch()}")
+                    if vert is not None:
+                        try:
+                            _parse_and_store_tendon_file(vert, "vertical")
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"Could not import Vertical tendon table: {exc}")
+                with c3:
+                    horiz = st.file_uploader("Horizontal layout table (.xlsx/.csv)", type=["xlsx", "xls", "csv"], key=f"tendon_horizontal_upload_{_project_widget_epoch()}")
+                    if horiz is not None:
+                        try:
+                            _parse_and_store_tendon_file(horiz, "horizontal")
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"Could not import Horizontal tendon table: {exc}")
 
         general = _df_from_records(tl.get("general_rows", []))
         vertical = _df_from_records(tl.get("vertical_rows", []))
@@ -7153,7 +7274,7 @@ def render_tendon_layout_reference() -> None:
                     if obj and obj not in imported_objs:
                         imported_objs.append(obj)
         default_obj = tl.get("active_bridge_object") or D["project"].get("bridge_object") or (general["BridgeObj"].mode().iloc[0] if not general.empty and "BridgeObj" in general.columns else "B2_SPAN1")
-        if show_update_controls:
+        if show_update_controls and legacy_import:
             c1, c2 = st.columns([1.0, 1.0])
             with c1:
                 tl["active_bridge_object"] = st.text_input("Active BridgeObj for adopted tendon layout", value=str(default_obj), key="tendon_active_bridge_obj")
@@ -7165,7 +7286,7 @@ def render_tendon_layout_reference() -> None:
                 st.success(f"Imported BridgeObj: {', '.join(imported_objs)}")
             else:
                 st.info("Upload the three CSiBridge tendon tables to build the tendon model.")
-        else:
+        elif working_matches_adopted:
             imported_label = ", ".join(imported_objs) if imported_objs else "—"
             st.markdown(
                 f'''<div class="result-card"><b>Locked source import summary</b> <span class="badge pass">NO UPDATE REQUIRED</span><br>
@@ -7182,7 +7303,7 @@ def render_tendon_layout_reference() -> None:
         adopted_now = _active_adopted_tendon_model()
         working_matches_adopted = bool(preview_model.get("valid") and adopted_now and _tendon_working_matches_adopted(preview_model))
         if working_matches_adopted:
-            if show_update_controls and _trace_toggle("Working model refresh / QA"):
+            if show_update_controls and legacy_import and _trace_toggle("Working model refresh / QA"):
                 if st.button("Refresh working tendon model", type="secondary", use_container_width=True):
                     model = _build_and_store_tendon_model()
                     if model.get("valid"):
@@ -7190,7 +7311,7 @@ def render_tendon_layout_reference() -> None:
                     else:
                         st.error("Tendon model could not be refreshed. Check imported tables and QA messages.")
                     st.rerun()
-        else:
+        elif legacy_import:
             missing_tables = [
                 label
                 for label, frame in (
@@ -7840,6 +7961,9 @@ def render_tendon_layout_reference() -> None:
             gate = tendon_model_status(model, tl)
             gate_badge = "pass" if gate["mode"] == "pass" else "warn"
             matches_adopted = _tendon_working_matches_adopted(model)
+            active_span_match = str(model.get("active_bridge_object") or "").strip() == _project_active_bridge_object()
+            if not active_span_match:
+                st.warning("Working tendon source does not match the active project span. Import the correct span before adoption.")
             if adopted_model and matches_adopted:
                 gate_message = "Current working model already matches the adopted downstream design source. No action required."
             elif adopted_model:
@@ -7868,7 +7992,7 @@ def render_tendon_layout_reference() -> None:
                     unsafe_allow_html=True,
                 )
                 show_engineering_table(_tendon_source_diff_frame(adopted_model, model))
-                if st.button("Review complete — update adopted tendon source", use_container_width=True):
+                if st.button("Review complete — update adopted tendon source", use_container_width=True, disabled=not active_span_match):
                     summary = _adopt_working_tendon_model(model)
                     st.success("Updated the adopted tendon design source from the reviewed working model.")
                     st.caption(f"Adopted model fingerprint: {summary.get('model_fingerprint', '—')}")
@@ -7881,7 +8005,7 @@ def render_tendon_layout_reference() -> None:
 
             if _trace_toggle("Manage adopted source / QA") or not bool(adopted_model):
                 if not adopted_model:
-                    if st.button("Adopt valid working tendon model as design source", use_container_width=True):
+                    if st.button("Adopt valid working tendon model as design source", use_container_width=True, disabled=not active_span_match):
                         summary = _adopt_working_tendon_model(model)
                         st.success("Tendon layout locked as the downstream design source.")
                         st.caption(f"Adopted model fingerprint: {summary.get('model_fingerprint', '—')}")
@@ -11316,6 +11440,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
+        st.caption("App release: COMMERCIAL.TENDON.WORKBOOK.1")
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

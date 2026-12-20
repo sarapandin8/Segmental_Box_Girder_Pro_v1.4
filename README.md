@@ -1,3 +1,32 @@
+# Segmental Box Girder Pro — COMMERCIAL.TENDON.WORKBOOK.1
+
+Based on COMMERCIAL.UI.3.2C (commit `ce94b1227292d13e646a3d73b5b1d0fb163fb95c`).
+Project JSON schema remains `0.5.17-commercial-ui32c-compact-reversible-sdl-schedule`; no engineering formula or code-basis changes.
+
+## 2.4 Tendon Layout Reference — one-workbook import
+
+1. In CSiBridge, set units to **kN, m, C**. Check object selection before exporting.
+2. Open **Orb / File → Export → Excel → Model Definition → Bridge Data → Bridge Object Data**.
+3. Select these tables together:
+   - Bridge Object Definitions 11 - Prestress 1 - General
+   - Bridge Object Definitions 12 - Prestress 2 - Vertical Layout
+   - Bridge Object Definitions 13 - Prestress 3 - Horizontal Layout
+4. Save one original Excel workbook. In the app, go to **2.4 Tendon Layout Reference → Import / Mapping → Single Excel workbook** and upload it. Review the detected worksheets and click **Import workbook and build tendon model**.
+5. The source BridgeObj must match the active project in **2.1 Bridge Description**. Export one bridge object/span per workbook. When replacing an existing adopted source, review the working/adopted differences before re-adoption.
+
+The app recognizes the table headers independently of worksheet order or truncated names, validates the CSI units row and matching tendon identities, rejects incomplete/ambiguous inputs before replacing any records, and ignores unrelated worksheets such as Program Control. Filename, worksheet, row count and workbook SHA-256 are retained in the source trace. Separate-file import remains available as a legacy mode. The `xlrd` dependency enables the existing .xls reader.
+
+The original user-supplied CSiBridge .xlsx workbook was used for in-memory parser and Streamlit UI testing; the workbook and its Program Control data are not included in this release. Verified: 16 General rows, 120 Vertical rows, 120 Horizontal rows, correct active-span gating, successful model creation and normal adoption. Synthetic tests cover table order, missing/duplicate tables, bad source units, incomplete profiles, mismatched spans and locked source provenance. The existing design jacking-force basis (0.75 fpu × Aps) is unchanged.
+
+## Run locally
+
+```bash
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.UI.3.2C
 
 Compact, reversible SDL schedule with project-specific component addition.
