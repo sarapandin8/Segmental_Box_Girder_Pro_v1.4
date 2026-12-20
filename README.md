@@ -1,3 +1,45 @@
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.TIMESTEP.1
+
+Tendon schedule and incremental final-age prestress loss review (AASHTO LRFD 2020).
+
+- Section 2.4 → Adopted Tendon Data: confirm each actual tendon count, diameter, manufacturer strand area and jacking sequence. Common-size entry is available. Imported CSI areas/forces remain read-only; mismatches block calculation.
+- Section 4.6 → Effective Prestress: uses the matching uploaded tendon profile and section-cut extent, not the nominal project span. Section 5.5 uses the same extent where sources agree; imported stations are never stretched. Nominal project span remains unchanged, and actual support position is not inferred.
+- AASHTO LRFD 2020 references: 5.9.3.1, 5.9.3.2.1–3, 5.9.3.4.1, 5.4.2.3 and 5.12.5.3.7. Segmental final design requires time-step analysis. This release provides a scoped incremental representative model, not a general construction-stage solver: prismatic elastic gross section, simply supported, single representative age and jacking campaign, sequential one-end jacking, self-weight released after jacking, one subsequent uniform sustained load, freely sliding external tendons. Other stages/restraints require dedicated staged analysis.
+- User reviews actual concrete ages/curing, Eci, sustained loads and their timing, friction/seating, deviator tolerance, V/S, material calibration and relaxation data. The 1000 h relaxation data extrapolation with a logarithmic time model is an engineering approximation, not an AASHTO prescribed segmental relaxation law. Trial/default inputs are not approved project values.
+- Automatic friction, anchorage set, elastic shortening, incremental creep, shrinkage and relaxation, per-tendon final stress and force, total force-weighted loss = 100 × (1 − sum(Pe)/sum(Pj)), loss reconciliation, history and CSV. Mesh/time refinement check and fingerprint invalidate stale results. No automatic downstream adoption; avoid double-counting losses already modeled by CSiBridge.
+- Existing BG40 values are never the new project final-age result. Section 4.1, 4.6 and QA identify the current result as ENGINEER REVIEW REQUIRED; Sections 6–9 remain disconnected until actual stage/material inputs, method and engineering verification are resolved.
+- 244 automated tests passed; Streamlit AppTest used the supplied matching source data with hypothetical construction/material inputs, verified tendon schedule, calculation, JSON roundtrip and downstream safety guard. No raw project data or user-specific workbook/JSON is bundled.
+
+---
+
+# Segmental Box Girder Pro — COMMERCIAL.TENDON.SOURCEGUARD.1
+
+Based on COMMERCIAL.FEA.AUDIT.1; unchanged project schema and design formulae.
+
+- Section 1.2 reads Aps and tendon count from the adopted Section 2.4 source; it no longer overwrites adopted area with nominal material strand-area input. The per-tendon area shown is an average, and a uniform strand count is inferred from the parser's nominal 140 mm² basis when available.
+- Adoption refreshes the stored uniform inferred strand count. Nominal material properties stay editable; a resulting area discrepancy requires review rather than changing the adopted source. Invalid/mismatched adopted snapshots block area replacement and generate QA issues.
+- QA flags missing adopted tendon source for non-reference projects, material/CSI area mismatch, stale saved area and BG40 stage-stress source carried into a different project. This is source readiness only: Sections 6–9 remain unconnected.
+- Tested with the supplied BG45 project snapshot and original CSI workbooks. 236 automated tests passed. Streamlit AppTest checked that navigating Materials and changing the nominal strand area preserved the adopted Aps; ULS and QA continued to show DESIGN NOT EVALUATED.
+- The project source-review JSON is a separate private deliverable, not included in this clean release. No project-specific raw workbook, JSON, cache, or credentials are bundled.
+
+---
+
+# Segmental Box Girder Pro — COMMERCIAL.FEA.AUDIT.1
+
+Based on COMMERCIAL.FEA.GUIDE.1. Project schema version unchanged.
+
+## Source audit / safe demand preview
+
+- Tested with three original CSiBridge workbooks from a real project (2,816 ULS, 88 transfer, 792 final service rows; 88 common cut identities, 45 distances; 36 existing source QA gates passed). The source Excel files, raw project JSON and license/machine metadata are not bundled.
+- Preserve optional V3 (kN) and M2 (kN·m) in raw records, validate their units and numeric values, and retain exact Excel row identities including blank intervening rows. Legacy saved sources remain readable; re-upload the original files to restore optional channels. ULS and SLS require either a single state or a complete Max/Min pair per case.
+- Section 5.1 and 5.5 expose the real cut extent, source BridgeCode metadata, and all six signed independent component extrema. Metadata is a review indicator only, not confirmation of load combination factors. Missing extra components are not treated as zero.
+- Sections 6–8 expose source demand evidence (review only) after all three sources agree. Sections 6–9, Dashboard, and report summary no longer display BG40 PASS/DCR values as results for a different project or for imported force data. A separate reference preview remains available for the original BG40 identity with no imported force source.
+- This is **not** a connected design solver. No interaction, capacity, stress or deflection result is computed from these forces yet. Deflection requires separate displacement data, design/stage basis and acceptance limits. Section-cut distance is not automatically adopted as the design span.
+- For the next design milestone, confirm actual ULS/SLS combination factors, load history/PT force accounting, complete section and tendon data, and FEA local-axis conventions. Do not treat component maxima as concomitant forces.
+- QA: 234 automated tests passed; Streamlit AppTest used all three original workbooks and checked source review, downstream guards, QA and dashboard. The actual workbooks are not redistributed.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.FEA.GUIDE.1
 
 Based on COMMERCIAL.TENDON.WORKBOOK.1 (GitHub commit `84b197864dc41297f5c7c776d908395da902e857`).

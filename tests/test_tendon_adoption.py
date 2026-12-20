@@ -4,6 +4,7 @@ import pandas as pd
 
 from core.tendon_adoption import (
     adopt_tendon_model,
+    adopted_tendon_area_basis,
     build_tendon_downstream_summary,
     build_tendon_detailed_qa_integrity,
     build_tendon_source_trace,
@@ -168,3 +169,28 @@ def test_project_snapshot_source_trace_is_usable_but_metadata_partial():
     by_item = {row["Item"]: row for row in rows}
     assert by_item["Source trace rows"]["Status"] == "READY"
     assert by_item["Source metadata provenance"]["Status"] == "PARTIAL"
+
+
+def test_locked_area_is_independent_of_nominal_material_strand_area():
+    model = _model()
+    tl, ps = {}, {"strands_per_tendon": 22}
+    adopt_tendon_model(tl, ps, model, y_t_from_top_m=0.8)
+    p = {"project": {"bridge_object": "B2_SPAN1"}, "tendon_layout": tl,
+         "materials": {"strand_area_mm2": 139}, "prestress": ps}
+    b = adopted_tendon_area_basis(p)
+    assert b["locked"] and b["ready"]
+    assert b["total_area_mm2"] == 6720
+    assert b["strands_per_tendon"] == ps["strands_per_tendon"] == 24
+    assert p["materials"]["strand_area_mm2"] == 139
+
+
+def test_locked_area_rejects_other_span_and_changed_fingerprint():
+    model = _model()
+    tl, ps = {}, {}
+    adopt_tendon_model(tl, ps, model, y_t_from_top_m=0.8)
+    p = {"project": {"bridge_object": "B2_SPAN2"}, "tendon_layout": tl}
+    assert adopted_tendon_area_basis(p)["locked"]
+    assert not adopted_tendon_area_basis(p)["ready"]
+    p["project"]["bridge_object"] = "B2_SPAN1"
+    tl["adopted_model"]["tendons"][0]["area_mm2"] = 1.0
+    assert not adopted_tendon_area_basis(p)["ready"]

@@ -706,7 +706,7 @@ def test_loads40_loads_closeout_and_reportqa_handoff():
     assert "3 Loads — Report / QA handoff" in src
     assert "Report / QA now consumes the Loads closeout rows" in src
     assert "does not rerun load calculations" in src
-    assert "Formula logic for DL, SDL, LL+IM, LF/HF, CF, Wind, CR&SH, EQ, and detailed prestress losses was not changed" in src
+    assert "Formula logic for DL, SDL, LL+IM, LF/HF, CF, Wind, CR&SH and EQ is unchanged in this release" in src
 
 
 
@@ -951,7 +951,7 @@ def test_psloss14_header_and_next_step_consistency_cleanup():
     assert "PSLOSS.25 calculation-readiness snapshot" in src
     assert "EFFECTIVE PRESTRESS" in src
     assert "4.6 Effective Prestress final combination gate is next" in src
-    assert "segmental_box_girder_ui_bridge1_summary.md" in src
+    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
 
 
 def test_psloss16_18_creep_shrinkage_complete_preview():
@@ -1024,7 +1024,7 @@ def test_psloss21_relaxation_source_model_and_gated_preview():
     assert "\\Delta f_{pR2}=\\Delta f_{pR1}" in src
     assert "Relaxation preview" in src
     assert "4.6 must combine relaxation" in src
-    assert "segmental_box_girder_ui_bridge1_summary.md" in src
+    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
 
 
 def test_psloss22_time_dependent_loss_tabs_and_rename():
@@ -1064,7 +1064,7 @@ def test_psloss23_time_dependent_handoff_summary_and_relaxation_wording_polish()
     assert "Selected time-dependent subtotal = creep + shrinkage + relaxation" in src
     assert "Refined TD preview subtotal" in src
     assert "fpx after refined TD preview" in src
-    assert "segmental_box_girder_ui_bridge1_summary.md" in src
+    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
 
 
 def test_psloss24_crsh_source_gate_compatibility_fix():
@@ -1079,7 +1079,7 @@ def test_psloss24_crsh_source_gate_compatibility_fix():
     assert "SOURCE PARTIAL" in src
     assert "def _psloss_crsh_handoff_rows" in src
     assert "f = state.get(\"factors\", {})" in src
-    assert "segmental_box_girder_ui_bridge1_summary.md" in src
+    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
 
 
 def test_psloss25_general_readiness_register_next_step_polish():
@@ -1098,7 +1098,7 @@ def test_psloss25_general_readiness_register_next_step_polish():
     assert "PREVIEW READY / SOURCE REVIEW REQUIRED" in src
     assert "NEXT MILESTONE" in src
     assert "component-combination rule" in src
-    assert "segmental_box_girder_ui_bridge1_summary.md" in src
+    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
 
 
 def test_ui_psloss1_prestress_losses_uses_loads_style_horizontal_subpage_nav():

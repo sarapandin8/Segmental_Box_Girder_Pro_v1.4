@@ -1,0 +1,284 @@
+"""Scoped incremental loss analysis for a prismatic span-by-span external-PT girder.
+
+AASHTO LRFD 2020 5.9.3.2 and 5.4.2.3 material functions; 5.9.3.4.1
+requires a time-step analysis for segmental construction. This is a
+representative one-age, one-campaign, simply-supported model, not a general
+staged FEA or automatic design approval. No legacy BG40 loss is consumed.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import math
+import numpy as np
+
+MPA_PER_KSI = 6.894757293168
+COMPONENTS = ("friction", "anchorage", "elastic", "creep", "shrinkage", "relaxation")
+REVISION = "segmental-incremental-1"
+
+
+def schedule_rows(model, saved=None):
+    """Unconfirmed proposals; CSI source area and force are never edited."""
+    saved = saved or {}
+    valid_saved = saved.get("source_fingerprint") == model.get("model_fingerprint")
+    edits = {r["Tendon"]: r for r in saved.get("rows", [])} if valid_saved else {}
+    out = []
+    for i, t in enumerate(model.get("tendons", []), 1):
+        name = t["tendon"]
+        r = {"Tendon": name, "Count": int(t.get("strand_count") or 0),
+             "Diameter (mm)": 15.2, "Strand area (mm²)": 140.0,
+             "Sequence": i, "CSI Aps (mm²)": float(t["area_mm2"]),
+             "CSI Pj (kN)": float(t["force_imported_kN"])}
+        for k in ("Count", "Diameter (mm)", "Strand area (mm²)", "Sequence"):
+            if name in edits:
+                r[k] = edits[name].get(k, r[k])
+        out.append(r)
+    return out
+
+
+def validate_schedule(model, schedule):
+    rows = schedule_rows(model, schedule)
+    errs = []
+    if not rows or schedule.get("source_fingerprint") != model.get("model_fingerprint") or not schedule.get("confirmed"):
+        errs.append("Confirm actual strand sizes, counts, areas and jacking order in Section 2.4.")
+    provided = schedule.get("rows", [])
+    if len(provided) != len(rows) or {r.get("Tendon") for r in provided} != {r["Tendon"] for r in rows}:
+        errs.append("Tendon schedule does not cover the adopted source.")
+    seq = []
+    for r in rows:
+        try:
+            n, d, a, order = (float(r[k]) for k in ("Count","Diameter (mm)","Strand area (mm²)","Sequence"))
+            if not all(math.isfinite(x) and x > 0 for x in (n,d,a,order)) or n != int(n) or order != int(order):
+                raise ValueError()
+            seq.append(int(order))
+            if abs(n*a-r["CSI Aps (mm²)"]) > max(0.01, 1e-7*r["CSI Aps (mm²)"]):
+                errs.append(f"{r['Tendon']}: entered Aps {n*a:g} differs from CSI {r['CSI Aps (mm²)']:g} mm²; reconcile source.")
+            if not math.isfinite(r["CSI Pj (kN)"]) or r["CSI Pj (kN)"] <= 0:
+                errs.append(f"{r['Tendon']}: missing imported jacking force.")
+        except (ValueError, TypeError, OverflowError):
+            errs.append(f"{r['Tendon']}: invalid strand size/count or sequence.")
+    if sorted(seq) != list(range(1,len(rows)+1)):
+        errs.append("Sequence must contain each integer 1 through tendon count exactly once.")
+    return rows, errs
+
+
+def source_span(project, model):
+    """Reference only the common uploaded cut/profile extent, not nominal span."""
+    length = float(model.get("span_m") or 0)
+    errors = []
+    if length <= 0 or not math.isfinite(length):
+        errors.append("Missing imported tendon span.")
+    for name, payload in project.get("fea_results", {}).get("stage_imports", {}).items():
+        if not payload.get("valid"):
+            continue
+        x0 = float(payload["summary"]["distance_min_m"])
+        x1 = float(payload["summary"]["distance_max_m"])
+        if abs(x0) > 1e-5 or abs(x1-length) > 1e-5 or payload.get("bridge_objects") != [model.get("active_bridge_object")]:
+            errors.append(f"{name}: CSI cut origin/span/object does not match adopted tendon profile.")
+    return length, errors
+
+
+def _finite(v, name, low=0., high=math.inf):
+    v=float(v)
+    if not math.isfinite(v) or not low <= v <= high:
+        raise ValueError(f"Invalid {name}.")
+    return v
+
+
+def material_functions(fci, rh, vs_in, curing_age, creep_multiplier=1., shrink_multiplier=1.):
+    # US customary equations converted only where required (MPa -> ksi, V/S in inches).
+    ksi = _finite(fci,"fci",0.01,15*MPA_PER_KSI)/MPA_PER_KSI
+    h = _finite(rh,"RH",0,100)
+    vs = _finite(vs_in,"V/S",1e-6)
+    ks=max(1.,1.45-.13*vs); kf=5/(1+ksi)
+    denominator=12*(100-4*ksi)/(ksi+20)
+    def ktd(t): return max(t,0)/(denominator+max(t,0))
+    def creep(t, age): return creep_multiplier*1.9*ks*(1.56-.008*h)*kf*ktd(t-age)*age**(-.118)
+    # Time measured from end of curing; early drying correction, Art. 5.4.2.3.3.
+    def shrink(t): return shrink_multiplier*(1.2 if curing_age<5 else 1.)*.00048*ks*(2-.014*h)*kf*ktd(t-curing_age)
+    return creep, shrink
+
+
+def _path(t, edges, length, mu, k, da, ep, fj, angle_allowance):
+    """Piecewise-linear external tendon, mid-cell evaluation, one stressing end.
+
+    Physical bends are changes of direction of the adopted 3D chord. Extra
+    deviator allowance applies only to jacking; reverse seating omits it.
+    """
+    v=t["vertical_profile"]; h=t["horizontal_profile"]
+    for p in (v,h):
+        if len(p)<2 or abs(p[0]["x_m"])>1e-6 or abs(p[-1]["x_m"]-length)>1e-6:
+            raise ValueError(f"{t['tendon']}: profile must cover the entire span.")
+        if any("linear" not in str(r.get("seg_type","")).lower() for r in p[1:]):
+            raise ValueError(f"{t['tendon']}: only linear chord geometry supported.")
+    x=(edges[:-1]+edges[1:])/2
+    z=np.interp(edges,[r["x_m"] for r in v],[r["dp_top_m"] for r in v])
+    y=np.interp(edges,[r["x_m"] for r in h],[r["horiz_off_m"] for r in h])
+    vectors=np.column_stack([np.diff(edges),np.diff(y),np.diff(z)])
+    ds=np.linalg.norm(vectors,axis=1)
+    u=vectors/ds[:,None]
+    # Angle is zero at mesh subdivisions lying on a straight chord.
+    dots=np.sum(u[:-1]*u[1:],axis=1)
+    angle=np.arccos(np.clip(dots,-1,1))
+    angle[angle<1e-6]=0.
+    if str(t["jack_from"]).strip().lower()=="end":
+        angle=angle[::-1]; ds_route=ds[::-1]
+        reverse=True
+    elif str(t["jack_from"]).strip().lower()=="start":
+        ds_route=ds;reverse=False
+    else:
+        raise ValueError(f"{t['tendon']}: two-end or unknown JackFrom outside this solver scope.")
+    ar=np.r_[0.,np.cumsum(angle)]
+    count=np.r_[0.,np.cumsum(angle>1e-6)]
+    s=np.cumsum(ds_route)-.5*ds_route
+    theor=k*s+mu*ar
+    f=fj*np.exp(-theor-mu*angle_allowance*count)
+    # Solve draw-in using force compatibility, reverse physical friction.
+    def after(trial): return np.minimum(f,trial*np.exp(theor))
+    if da:
+        if da/1000.0 > np.sum(f/ep*ds_route):
+            raise ValueError(f"{t['tendon']}: seating exceeds available elongation.")
+        lo,hi=0.,fj
+        for _ in range(64):
+            mid=(lo+hi)/2
+            if np.sum((f-after(mid))/ep*ds_route)>da/1000.0: lo=mid
+            else: hi=mid
+        fa=after((lo+hi)/2)
+    else: fa=f.copy()
+    if reverse: f=f[::-1];fa=fa[::-1]
+    return x,ds,u[:,0],(z[:-1]+z[1:])/2,(y[:-1]+y[1:])/2,f,fa
+
+
+def solve(project, model, schedule, cfg, *, cells=120, steps=120):
+    """Return unapproved final-age estimate and force/stress reconciliation.
+
+    Single representative concrete age, prismatic uncracked section, all
+    tendons jacked sequentially at one campaign age, self weight released
+    following jacking, one subsequent uniform permanent-load event. Spatial
+    compatibility for free-sliding unbonded steel; no locked-deviator model,
+    staged supports, or nonlinear sectional analysis.
+    """
+    rows, errors=validate_schedule(model,schedule)
+    L, span_errors=source_span(project,model); errors+=span_errors
+    if errors: raise ValueError(" ".join(errors))
+    if not model.get("valid") or model.get("active_bridge_object") != project["project"]["bridge_object"]:
+        raise ValueError("Adopted tendon source does not match current span.")
+    if "External" not in project["project"]["tendon_system"]:
+        raise ValueError("Only external / unbonded tendons are supported.")
+    m=project["materials"]; sec=project["section"]; ps=project["prestress"]
+    A=_finite(sec["Ac_m2"],"area",1e-6); I=_finite(sec["I33_m4"],"I33",1e-6)
+    Iy=_finite(sec["I22_m4"],"I22",1e-6); yt=_finite(sec["yt_from_top_m"],"centroid",0)
+    Ep=_finite(m["Ep_mpa"],"Ep",1.); Eci=_finite(cfg["eci_mpa"],"Eci",1.)
+    fpu=_finite(m["fpu_mpa"],"fpu",1.); fpy=_finite(m["fpy_mpa"],"fpy",1.,fpu)
+    age=_finite(cfg["jack_age_days"],"jacking age",.1)
+    cure=_finite(cfg["curing_age_days"],"end of curing",0,age)
+    end=_finite(cfg["final_age_days"],"final age",age+.001)
+    sdl_age=_finite(cfg["sdl_age_days"],"SDL age",age,end)
+    qsw=_finite(cfg["self_weight_kn_m"],"released self weight",0)
+    qsdl=_finite(cfg["sdl_kn_m"],"permanent SDL",0)
+    mu=_finite(ps["mu_external"],"friction coefficient",0,1)
+    k=_finite(ps["wobble_external_per_m"],"wobble coefficient",0,.1)
+    da=_finite(ps["anchor_set_mm"],"seating",0)
+    angle=_finite(cfg["deviator_allowance_rad"],"deviator allowance",0,.3)
+    creep,shrink=material_functions(m["fci_mpa"],ps["RH_percent"],cfg["vs_in"],cure,
+                     _finite(cfg["creep_multiplier"],"creep calibration factor",.01,10),
+                     _finite(cfg["shrink_multiplier"],"shrinkage calibration factor",.01,10))
+    r70=_finite(cfg["relaxation_70_pct"],"1000h relaxation at 70%",0,30)/100
+    r80=_finite(cfg["relaxation_80_pct"],"1000h relaxation at 80%",0,30)/100
+    if r80<r70: raise ValueError("Relaxation at 80% must not be less than at 70%.")
+    ts=sorted(model["tendons"],key=lambda t:next(int(float(r["Sequence"])) for r in rows if r["Tendon"]==t["tendon"]))
+    by={r["Tendon"]:r for r in rows}; n=len(ts)
+    aps=np.array([by[t["tendon"]]["CSI Aps (mm²)"] for t in ts])
+    pj=np.array([by[t["tendon"]]["CSI Pj (kN)"] for t in ts])
+    fj=pj*1000/aps
+    if np.any(fj>=fpy): raise ValueError("Imported jack stress reaches material yield; review source.")
+    breaks=[float(r["x_m"]) for t in ts for p in ("vertical_profile","horizontal_profile") for r in t[p]]
+    edges=np.unique(np.round(np.r_[np.linspace(0,L,cells+1),breaks],9))
+    paths=[_path(t,edges,L,mu,k,da,Ep,fj[i],angle) for i,t in enumerate(ts)]
+    x=paths[0][0]
+    ds=np.array([p[1] for p in paths]); cos=np.array([p[2] for p in paths])
+    ecc=np.array([p[3]-yt for p in paths]); side=np.array([p[4] for p in paths])
+    f=np.array([p[5] for p in paths]); fa=np.array([p[6] for p in paths])
+    # Compute stress at each tendon due to all prestress resultants (MPa).
+    # Gross, centered principal axes. Effective longitudinal force = F cos.
+    B=(1/A+ecc[:,None,:]*ecc[None,:,:]/I+side[:,None,:]*side[None,:,:]/Iy)
+    B*=aps[None,:,None]*cos[None,:,:]/1e6
+    def field(stress): return np.einsum("ijx,jx->ix",B,stress)
+    def avg(stress): return (stress*ds).sum(axis=1)/ds.sum(axis=1)
+    # Chord elongation projected onto longitudinal strain, integrated along path.
+    w=ds*cos**2/ds.sum(axis=1,keepdims=True)
+    H=np.einsum("ix,ijx->ij",w,B)/Eci
+    avgstrain=lambda v:np.sum(w*v,axis=1)
+    def dead(q): return -q*x*(L-x)/2/1000*ecc/I
+    stress=np.zeros_like(fa); losses={c:np.zeros(n) for c in COMPONENTS}
+    losses["friction"]=fj-avg(f); losses["anchorage"]=avg(f-fa)
+    for j in range(n):
+        increment=np.zeros_like(stress);increment[j]=fa[j]
+        if j:
+            d=np.linalg.solve(np.eye(j)+Ep*H[:j,:j],-Ep*avgstrain(field(increment))[:j]/Eci)
+            stress[:j]+=d[:,None];losses["elastic"][:j]-=d
+        stress[j]=fa[j]
+    matrix=np.eye(n)+Ep*H
+    # self weight engagement at release, subsequent SDL at entered age.
+    d=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsw))/Eci)
+    stress+=d[:,None]; losses["elastic"]-=d
+    applied=dead(qsw)
+    if sdl_age==age:
+        d=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsdl))/Eci)
+        stress+=d[:,None];losses["elastic"]-=d;applied+=dead(qsdl)
+    prev=age; field_prev=field(stress)+applied
+    history=[(age,field_prev.copy())]
+    # 1000-hour manufacturer reference, log-time approximation. Explicit scope:
+    # not the AASHTO nonsegmental lump-sum R1/R2 formula.
+    relax_time=lambda t:math.log1p(max(t-age,0)*24)/math.log1p(1000)
+    grid=np.unique(np.r_[age+np.geomspace(min(.01,(end-age)/100),end-age,steps),sdl_age,end])
+    trace=[{"age_days":age,"fpe_avg_mpa":float(np.dot(avg(stress),aps)/aps.sum()),"loss_pct":float(100*(1-np.dot(avg(stress),aps)/1000/pj.sum()))}]
+    for now in grid:
+        if now<=prev+1e-10: continue
+        cr=np.zeros_like(stress)
+        for event,delta in history:
+            cr+=delta*(creep(now,event)-creep(prev,event))/Eci
+        sh=shrink(now)-shrink(prev)
+        # Stress-level interpolation of product reference losses. Below 70%,
+        # proportional interpolation to zero at 0.55 fpy. Above 80%, block.
+        fa_avg=avg(stress); ratio=fa_avg/fpu
+        if np.any(ratio>.800001): raise ValueError("Relaxation model exceeds 80% fpu.")
+        threshold=.55*fpy/fpu
+        relfrac=np.where(ratio<=.7,r70*np.clip((ratio-threshold)/(.7-threshold),0,1),
+                         r70+(r80-r70)*(ratio-.7)/.1)
+        free_rel=fa_avg*relfrac*(relax_time(now)-relax_time(prev))
+        changes={"creep":np.linalg.solve(matrix,-Ep*avgstrain(cr)),
+                 "shrinkage":np.linalg.solve(matrix,-Ep*sh*w.sum(axis=1)),
+                 "relaxation":np.linalg.solve(matrix,-free_rel)}
+        if sdl_age>prev and abs(now-sdl_age)<1e-8:
+            changes["elastic"]=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsdl))/Eci)
+            applied+=dead(qsdl)
+        for comp,d in changes.items():
+            stress+=d[:,None];losses[comp]-=d
+        if np.min(stress)<=0 or not np.isfinite(stress).all(): raise ValueError("Tendon slack/nonfinite state: model outside scope.")
+        field_now=field(stress)+applied
+        history.append((now,field_now-field_prev)); field_prev=field_now;prev=now
+        trace.append({"age_days":float(now),"fpe_avg_mpa":float(np.dot(avg(stress),aps)/aps.sum()),"loss_pct":float(100*(1-np.dot(avg(stress),aps)/1000/pj.sum()))})
+    mean=avg(stress); pe=aps*mean/1000; total_pj=float(pj.sum()); total_pe=float(pe.sum())
+    if not np.allclose(fj-mean,sum(losses.values()),atol=1e-6): raise ValueError("Stress-loss reconciliation failed.")
+    output=[]
+    for i,t in enumerate(ts):
+        output.append({"Tendon":t["tendon"],"Aps (mm²)":float(aps[i]),"Pj (kN)":float(pj[i]),
+           "fpj (MPa)":float(fj[i]),**{c+" (MPa)":float(losses[c][i]) for c in COMPONENTS},
+           "fpe avg (MPa)":float(mean[i]),"fpe min (MPa)":float(stress[i].min()),"Pe (kN)":float(pe[i]),
+           "Final loss (%)":float(100*(1-pe[i]/pj[i]))})
+    return {"revision":REVISION,"span_m":L,"pj_kn":total_pj,"pe_kn":total_pe,
+            "fpe_mpa":float(np.dot(aps,mean)/aps.sum()),"loss_pct":100*(1-total_pe/total_pj),
+            "fpj_mpa":float(total_pj*1000/aps.sum()),"tendons":output,"history":trace,
+            "components":{c:float(np.dot(aps,v)/aps.sum()) for c,v in losses.items()},
+            "review_only":True,"steps":len(trace)-1,
+            "fcgp_transfer_avg_mpa":float(np.dot(aps,avg(history[0][1]))/aps.sum())}
+
+
+def input_fingerprint(project,model,schedule,cfg):
+    """Cache identity; a change of source or engineering inputs invalidates results."""
+    payload={"revision":REVISION,"project":project["project"],"materials":project["materials"],
+             "section":{k:project["section"].get(k) for k in ("Ac_m2","I33_m4","I22_m4","yt_from_top_m")},
+             "loss_inputs":{k:project["prestress"].get(k) for k in ("mu_external","wobble_external_per_m","anchor_set_mm","RH_percent")},
+             "model":model.get("model_fingerprint"),"schedule":schedule,"config":cfg,
+             "fea_sources":{k:v.get("sha256") for k,v in project.get("fea_results",{}).get("stage_imports",{}).items()}}
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,default=str).encode()).hexdigest()

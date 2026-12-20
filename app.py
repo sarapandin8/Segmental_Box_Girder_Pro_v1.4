@@ -4,6 +4,7 @@ import base64
 import faulthandler
 import sys
 import hashlib
+import numpy as np
 import json
 import io
 from datetime import datetime, timezone
@@ -98,6 +99,7 @@ from core.aashto_seismic import (
 from core.formatting import format_engineering_table, format_engineering_value
 from core.fea_results import (
     FORCE_COMPONENTS,
+    SOURCE_PARSER_REVISION,
     STAGE_LABELS,
     SOURCE_STATE_COMPONENT_ENVELOPE,
     SOURCE_STATE_SINGLE,
@@ -110,10 +112,13 @@ from core.fea_results import (
     stage_source_status,
     trace_component_extremum,
 )
+from core.fea_audit import component_source_audit, source_audit_findings, reference_preview_allowed
 from core.project_io import ProjectJsonLoadError, load_project_json_bytes, project_json_fingerprint, project_load_summary, section_persistence_summary, serialize_project_json_bytes
 from core.section_geometry import calculate_section_properties, classify_point_in_section_void, default_coordinate_template, estimate_thin_walled_closed_box_j, normalize_coordinate_rows, read_coordinate_table
+from core.segmental_loss import schedule_rows, validate_schedule, source_span, solve as solve_segmental_loss, input_fingerprint as segmental_loss_fingerprint
 from core.tendon_adoption import (
     adopt_tendon_model,
+    adopted_tendon_area_basis,
     build_tendon_downstream_summary,
     build_tendon_detailed_qa_integrity,
     build_tendon_source_trace,
@@ -1269,7 +1274,7 @@ def workflow_dataframe(workflow: list[dict[str, str]]) -> pd.DataFrame:
     return pd.DataFrame(workflow, columns=["Workflow item", "Status", "QA note"])
 
 
-def material_derived() -> dict[str, float]:
+def material_derived() -> dict[str, Any]:
     m = D["materials"]
     p = D["prestress"]
     fc = float(m["fc_mpa"])
@@ -1277,12 +1282,18 @@ def material_derived() -> dict[str, float]:
     strand_area = float(m["strand_area_mm2"])
     strands = int(p["strands_per_tendon"])
     tendons = int(p["num_tendons"])
+    basis = adopted_tendon_area_basis(D)
+    per = strands * strand_area
+    total = tendons * per
+    if basis["locked"]:
+        per = basis["average_area_mm2"] if basis["ready"] else None
+        total = basis["total_area_mm2"] if basis["ready"] else None
     return {
         "Ec_calc_mpa": 4734.0 * sqrt(fc),
         "fr_calc_mpa": 0.63 * sqrt(fc),
         "fpy_calc_mpa": 0.90 * fpu,
-        "Aps_per_tendon_calc_mm2": strands * strand_area,
-        "Aps_total_calc_mm2": tendons * strands * strand_area,
+        "Aps_per_tendon_calc_mm2": per,
+        "Aps_total_calc_mm2": total,
     }
 
 
@@ -2220,7 +2231,7 @@ def page_dashboard(sub: str) -> None:
     if sub == "Overview":
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            card("Reference Baseline", "BG40 R10 baseline active", "Reference baseline loaded from R10; live recalculation status is shown separately.", "pass")
+            card("Reference Baseline", "BG40 R10 reference only", "Reference baseline loaded for review only; not a current-project design result.", "warn" if not _reference_design_preview() else "neutral")
         with c2:
             qa = "Blocked" if counts["ERROR"] else ("Review" if counts["WARNING"] else "Ready")
             mode = "fail" if counts["ERROR"] else ("warn" if counts["WARNING"] else "pass")
@@ -2236,20 +2247,27 @@ def page_dashboard(sub: str) -> None:
             else:
                 card("FEA Data", f"{imported_count}/3 stages imported", "Complete and reconcile Section 5 sources.", "warn")
         with c4:
-            card("Recommended Action", "Review current workspace", "M2.2: layout balance, status honesty, and FEA wording polish")
+            card("Recommended Action", "Review current workspace", "Review source code basis, additional components and design inputs before connecting design checks.")
 
-        st.markdown("### Governing engineering results")
-        g1, g2, g3, g4 = st.columns(4)
-        with g1:
-            card("ULS Flexure", f"Baseline DCR {flex['max_dcr']:.3f}", f"R10 baseline governing x ≈ {flex['governing_x_m']} m", "pass")
-        with g2:
-            check = snap["transverse_check"]
-            mode = "pass" if check["Status_governing"] == "PASS" else "fail"
-            card("ULS Shear / Torsion", f"App D/C {check['DCR_governing']:.3f}", f"{check['Status_governing']} from active inputs + R10 demand", mode)
-        with g3:
-            card("SLS Stress", baseline_status(sls["status"]), f"R10 baseline governing margin {sls['governing_margin_percent']:.1f}%", "pass")
-        with g4:
-            card("Deflection", app_status(df["status"]), f"LL utilization {df['ll_utilization_percent']:.1f}% of L/800", "pass")
+        if not _reference_design_preview():
+            st.warning("DESIGN NOT EVALUATED — Sections 6–9 are not connected. No project DCR/PASS is available.")
+            c = st.columns(4)
+            for col, label in zip(c, ("ULS Flexure", "ULS Shear / Torsion", "SLS Stress", "Deflection")):
+                with col:
+                    card(label, "NOT EVALUATED", "FEA / design connection pending", "warn")
+        else:
+            st.markdown("### Governing engineering results")
+            g1, g2, g3, g4 = st.columns(4)
+            with g1:
+                card("ULS Flexure", f"Baseline DCR {flex['max_dcr']:.3f}", f"R10 baseline governing x ≈ {flex['governing_x_m']} m", "pass")
+            with g2:
+                check = snap["transverse_check"]
+                mode = "pass" if check["Status_governing"] == "PASS" else "fail"
+                card("ULS Shear / Torsion", f"App D/C {check['DCR_governing']:.3f}", f"{check['Status_governing']} from active inputs + R10 demand", mode)
+            with g3:
+                card("SLS Stress", baseline_status(sls["status"]), f"R10 baseline governing margin {sls['governing_margin_percent']:.1f}%", "pass")
+            with g4:
+                card("Deflection", app_status(df["status"]), f"LL utilization {df['ll_utilization_percent']:.1f}% of L/800", "pass")
 
         st.markdown("### Report-driven workspace status")
         workflow_lookup = {row["Workflow item"]: row for row in workflow}
@@ -2264,6 +2282,9 @@ def page_dashboard(sub: str) -> None:
             "8 SLS Stress": (baseline_status(sls["status"]), "baseline"),
             "9 Deflection": (app_status(df["status"]), "app"),
         }
+        if not _reference_design_preview():
+            for label in ("6 ULS Flexure", "7 ULS Shear / Torsion", "8 SLS Stress", "9 Deflection"):
+                status_map[label] = ("Not evaluated", "baseline")
         rows_html = []
         for label in WORKSPACE_LABELS[1:-1]:
             ws = get_workspace(label)
@@ -2279,6 +2300,9 @@ def page_dashboard(sub: str) -> None:
         with st.expander("Validation details", expanded=bool(counts["ERROR"] or counts["WARNING"])):
             st.dataframe(issue_dataframe(issues), use_container_width=True, hide_index=True)
     elif sub == "Governing Results":
+        if not _reference_design_preview():
+            st.warning("DESIGN NOT EVALUATED — no current-project design results. Review imported force evidence in Sections 5–8.")
+            return
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             card("ULS Flexure", f"Baseline DCR {flex['max_dcr']:.3f}", f"R10 baseline governing x ≈ {flex['governing_x_m']} m", "pass")
@@ -2352,6 +2376,7 @@ def page_criteria_loads(sub: str) -> None:
             ], columns=["Grade", "Standard", "Size", "fy (MPa)"])
             st.dataframe(df, use_container_width=True, hide_index=True)
         with t3:
+            area_basis = adopted_tendon_area_basis(D)
             c1, c2, c3, c4 = st.columns(4)
             with c1:
                 editable_value(["materials", "strand_diameter_mm"], "Nominal diameter (mm)", 0.1)
@@ -2360,16 +2385,38 @@ def page_criteria_loads(sub: str) -> None:
                 editable_value(["materials", "fpu_mpa"], "fpu (MPa)", 1.0)
                 D["materials"]["fpy_mpa"] = st.number_input("fpy used (MPa)", value=float(D["materials"]["fpy_mpa"]), step=1.0)
             with c3:
-                D["prestress"]["num_tendons"] = int(st.number_input("Number of tendons", value=int(D["prestress"]["num_tendons"]), step=1))
-                D["prestress"]["strands_per_tendon"] = int(st.number_input("Strands per tendon", value=int(D["prestress"]["strands_per_tendon"]), step=1))
+                if area_basis["locked"]:
+                    st.markdown(f'**Number of tendons:** {area_basis.get("count", "—")}')
+                    st.markdown(f'**Strands per tendon (inferred):** {area_basis.get("strands_per_tendon") or "Mixed / unavailable"}')
+                    st.caption("Read-only · adopted Section 2.4 source")
+                else:
+                    D["prestress"]["num_tendons"] = int(st.number_input("Number of tendons", value=int(D["prestress"]["num_tendons"]), step=1))
+                    D["prestress"]["strands_per_tendon"] = int(st.number_input("Strands per tendon", value=int(D["prestress"]["strands_per_tendon"]), step=1))
             with c4:
                 editable_value(["materials", "Ep_mpa"], "Ep (MPa)", 1000.0)
                 editable_value(["materials", "fpi_mpa"], "fpi (MPa)", 5.0)
-            D["prestress"]["Aps_per_tendon_mm2"] = md["Aps_per_tendon_calc_mm2"]
-            D["prestress"]["Aps_total_mm2"] = md["Aps_total_calc_mm2"]
+            # Recalculate after widget changes, not from stale pre-widget values.
+            md = material_derived()
+            if area_basis["locked"] and not area_basis["ready"]:
+                st.error(area_basis["note"] + " Review Section 2.4; saved areas are not overwritten.")
+            else:
+                D["prestress"]["Aps_per_tendon_mm2"] = md["Aps_per_tendon_calc_mm2"]
+                D["prestress"]["Aps_total_mm2"] = md["Aps_total_calc_mm2"]
+            if area_basis["ready"]:
+                D["prestress"]["num_tendons"] = area_basis["count"]
+                if area_basis["strands_per_tendon"] is not None:
+                    D["prestress"]["strands_per_tendon"] = area_basis["strands_per_tendon"]
+                st.success("Aps source: adopted CSiBridge General table. Material inputs cannot overwrite the locked area.")
+                inferred_count = area_basis["inferred_strand_count"]
+                if inferred_count:
+                    nominal = inferred_count * float(D["materials"]["strand_area_mm2"])
+                    if abs(nominal - area_basis["total_area_mm2"]) > 0.01:
+                        st.warning(f"Review strand basis: nominal input gives {nominal:,.1f} mm²; adopted CSI area is {area_basis['total_area_mm2']:,.1f} mm². Confirm actual strand count/area; CSI source area is retained.")
+            elif not area_basis["locked"]:
+                st.caption("Manual / reference area only until a matching tendon source is adopted in Section 2.4.")
             st.dataframe(pd.DataFrame([
                 ["fpy = 0.90fpu", md["fpy_calc_mpa"], D["materials"]["fpy_mpa"], "MPa"],
-                ["Aps per tendon", md["Aps_per_tendon_calc_mm2"], D["prestress"]["Aps_per_tendon_mm2"], "mm²"],
+                ["Aps per tendon (average)", md["Aps_per_tendon_calc_mm2"], D["prestress"]["Aps_per_tendon_mm2"], "mm²"],
                 ["Aps,total", md["Aps_total_calc_mm2"], D["prestress"]["Aps_total_mm2"], "mm²"],
             ], columns=["Calculated item", "App calculated", "Report / used", "Unit"]), use_container_width=True, hide_index=True)
     elif sub == "1.3 Design Basis / Units":
@@ -6805,6 +6852,18 @@ def render_prestress_losses_source_gate_panel(*, compact: bool = False) -> dict[
         show_engineering_table(_psloss_source_gate_rows(state))
         return state
 
+    st.markdown("#### Current prestress-loss calculation")
+    st.caption("Use Section 2.4 to confirm actual tendon sizes, and Section 4.6 for the incremental final-age calculation. Component pages 4.2–4.5 are legacy diagnostics only.")
+    result = _segmental_current_result()
+    if result:
+        _show_segmental_result(result, detailed=False)
+    else:
+        st.warning("Final-age result not calculated / stale. No legacy BG40 loss is adopted.")
+    show_engineering_table(_psloss_source_gate_rows(state))
+    return state
+
+
+def _legacy_prestress_source_gate_detail(state):
     ep_state = _psloss_effective_prestress_preview_state()
     summary = state.get("adopted_summary") or {}
     stressing = state.get("stressing_basis", {})
@@ -6898,6 +6957,16 @@ def render_report_qa_prestress_losses_handoff_snapshot() -> None:
     with c5:
         card("CR&SH", "READY" if state["crsh_ready"] else "MISSING", "3.8 parameter handoff", "pass" if state["crsh_ready"] else "warn")
     show_engineering_table(_psloss_source_gate_rows(state))
+    result = _segmental_current_result()
+    if result:
+        _show_segmental_result(result, detailed=False)
+    else:
+        st.warning("Final-age fpe / total losses not calculated or stale.")
+    st.caption("Legacy component preview is not a final project loss source.")
+    return
+
+
+def _legacy_prestress_qa_snapshot(state):
     st.markdown("#### Adopted tendon and formula-readiness snapshot")
     show_engineering_table(_psloss_adopted_tendon_readiness_rows(state))
     show_engineering_table(_psloss_formula_readiness_rows(state))
@@ -7150,6 +7219,64 @@ def _render_tendon_workbook_import() -> None:
             st.error(f"Workbook not imported: {exc}")
         else:
             st.rerun()
+
+
+def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
+    """Confirmed physical strand schedule is separate from immutable CSI import."""
+    if not adopted_tendon_area_basis(D)["ready"] or not model:
+        st.warning("Adopt a matching CSI tendon workbook before entering physical tendon sizes.")
+        return
+    tl = D["tendon_layout"]
+    saved = tl.get("actual_strand_schedule") or {}
+    rows = schedule_rows(model, saved)
+    length, errors = source_span(D, model)
+    st.markdown("#### Actual tendon / strand schedule")
+    st.caption(f"Nominal span = {D['project']['span_m']:.3f} m · imported calculation extent = {length:.3f} m. CSI Aps and Pj remain read-only.")
+    for e in errors:
+        st.error(e)
+    st.caption("Suggested counts assume T15.2 / 140 mm². Enter the actual strand diameter, manufacturer nominal area, number of strands and jacking order for every tendon. Aps = Count × Strand area.")
+    fp = model.get("model_fingerprint")
+    mode = st.radio("Strand size entry", ["Common size for all tendons", "Individual tendon sizes"],
+                    index=0 if len({(r["Count"],r["Diameter (mm)"],r["Strand area (mm²)"]) for r in rows})==1 else 1,
+                    horizontal=True, key=f"strand_size_mode_{_project_widget_epoch()}_{fp}")
+    with st.form(f"actual_tendon_schedule_{_project_widget_epoch()}_{fp}"):
+        common = mode == "Common size for all tendons"
+        if common:
+            a,b,c=st.columns(3)
+            with a: n=st.number_input("Strands per tendon",min_value=1,value=max(1,int(rows[0]["Count"])),step=1)
+            with b: dia=st.number_input("Strand diameter (mm)",min_value=.1,value=float(rows[0]["Diameter (mm)"]),step=.1)
+            with c: area=st.number_input("Nominal area per strand (mm²)",min_value=.01,value=float(rows[0]["Strand area (mm²)"]),step=.1)
+        labels=["Tendon","Strands","Diameter (mm)","Area/strand (mm²)","CSI Aps (mm²)","Jack order"]
+        for col,label in zip(st.columns([1.2,1,1,1.2,1.2,1]),labels): col.markdown(f"**{label}**")
+        edited=[]
+        for i,r in enumerate(rows):
+            a,b,c,d,e,f=st.columns([1.2,1,1,1.2,1.2,1])
+            a.write(r["Tendon"])
+            suffix=f"{_project_widget_epoch()}_{fp}_{i}_{mode}"
+            if common:
+                b.write(n);c.write(dia);d.write(area)
+                nr,dr,ar=n,dia,area
+            else:
+                with b: nr=st.number_input("Strands",min_value=1,value=max(1,int(r["Count"])),step=1,label_visibility="collapsed",key=f"n_{suffix}")
+                with c: dr=st.number_input("Diameter",min_value=.1,value=float(r["Diameter (mm)"]),step=.1,label_visibility="collapsed",key=f"d_{suffix}")
+                with d: ar=st.number_input("Area/strand",min_value=.01,value=float(r["Strand area (mm²)"]),step=.1,label_visibility="collapsed",key=f"a_{suffix}")
+            e.write(f"{r['CSI Aps (mm²)']:,.1f}")
+            with f: order=st.number_input("Jack order",min_value=1,max_value=len(rows),value=int(r["Sequence"]),step=1,label_visibility="collapsed",key=f"j_{suffix}")
+            edited.append({**r,"Count":int(nr),"Diameter (mm)":float(dr),"Strand area (mm²)":float(ar),"Sequence":int(order)})
+        confirmed = st.checkbox("I confirm these are the actual tendon sizes and stressing sequence",
+                                value=bool(saved.get("confirmed") and saved.get("source_fingerprint")==fp))
+        submit = st.form_submit_button("Save / validate tendon schedule")
+    if submit:
+        tl["actual_strand_schedule"] = {"source_fingerprint":fp,"rows":edited,"confirmed":confirmed}
+        saved = tl["actual_strand_schedule"]
+    checked, problems = validate_schedule(model, saved)
+    if problems:
+        st.warning("Tendon size schedule: REVIEW REQUIRED")
+        if _trace_toggle("Show schedule validation details"):
+            for issue in problems: st.write(issue)
+    else:
+        st.success(f"Actual schedule confirmed · {len(checked)} tendons · Aps,total = {sum(r['CSI Aps (mm²)'] for r in checked):,.0f} mm²")
+    st.caption("A changed tendon workbook invalidates the physical schedule. A mismatch requires correction of actual inputs or the CSI model; no source area is silently overwritten.")
 
 
 def render_tendon_layout_reference() -> None:
@@ -7957,6 +8084,8 @@ def render_tendon_layout_reference() -> None:
         subsection_title("Adopted tendon data")
         if model.get("valid"):
             adopted_model = _active_adopted_tendon_model()
+            if adopted_model:
+                _render_actual_tendon_schedule(adopted_model)
             adopted_summary = tl.get("adopted_downstream_summary", {}) if adopted_model else {}
             gate = tendon_model_status(model, tl)
             gate_badge = "pass" if gate["mode"] == "pass" else "warn"
@@ -9402,7 +9531,7 @@ def _psloss_effective_prestress_preview_state() -> dict[str, Any]:
         review_reasons.append("time-dependent t_start source is manual/review only")
 
     combination_ready = bool(source_state.get("ready") and span_source_state.get("ready") and friction_ready and friction_alpha_ready and anchor_equiv_ready and es_ready and td_ready_for_final and not ps.get("fcgp_manual_override_enabled"))
-    status = "READY FOR CSIBRIDGE HANDOFF" if combination_ready else "REVIEW REQUIRED"
+    status = "LEGACY DIAGNOSTIC ONLY" if combination_ready else "REVIEW REQUIRED"
     mode = "pass" if combination_ready else "warn"
     return {
         "source_state": source_state,
@@ -9877,7 +10006,7 @@ def _psloss_effective_fcgp_stage_sweep_rows(ep_state: dict[str, Any]) -> pd.Data
     )
 
 
-def render_prestress_effective_prestress_source_map() -> None:
+def _render_legacy_effective_prestress_source_map() -> None:
     """Render 4.6 Effective Prestress as a clean CSiBridge/design handoff with full trace collapsed."""
     ep_state = _psloss_effective_prestress_preview_state()
     code_basis_card(
@@ -9969,6 +10098,135 @@ def render_prestress_effective_prestress_source_map() -> None:
         show_engineering_table(_psloss_effective_review_rows(ep_state))
         show_engineering_table(_loss_percent_basis_rows())
 
+def _segmental_current_result():
+    model = D.get("tendon_layout", {}).get("adopted_model") or {}
+    schedule = D.get("tendon_layout", {}).get("actual_strand_schedule") or {}
+    cfg = D.get("prestress", {}).get("segmental_time_step_inputs") or {}
+    result = D.get("prestress", {}).get("segmental_time_step_result") or {}
+    if not (model and cfg and result and adopted_tendon_area_basis(D)["ready"]):
+        return None
+    working = D.get("tendon_layout", {}).get("model") or {}
+    if not working.get("valid") or tendon_model_fingerprint(working)!=tendon_model_fingerprint(model):
+        return None
+    if result.get("input_fingerprint") != segmental_loss_fingerprint(D,model,schedule,cfg):
+        return None
+    return result
+
+
+def _show_segmental_result(result, *, detailed=True):
+    st.warning("Final-age estimate — ENGINEER REVIEW REQUIRED. This is a scoped representative model, not an approved staged FEA or design result.")
+    c1,c2,c3,c4 = st.columns(4)
+    with c1: card("FINAL TOTAL LOSSES", f"{result['loss_pct']:.2f}%", "100 × (Pj − Pe) / Pj", "warn")
+    with c2: card("fpe,AVG", f"{result['fpe_mpa']:.2f} MPa", "Area-weighted final-age stress", "warn")
+    with c3: card("Pj,TOTAL", f"{result['pj_kn']:,.1f} kN", "Imported jack force; no doubling", "info")
+    with c4: card("Pe,TOTAL", f"{result['pe_kn']:,.1f} kN", "Σ Aps × fpe / 1000", "warn")
+    if not detailed: return
+    st.caption(f"Imported extent {result['span_m']:.3f} m · {result['steps']} calculated time steps · average modeled transfer fcgp {result['fcgp_transfer_avg_mpa']:.2f} MPa (not BG40).")
+    st.latex(r"f_{pe,i}=f_{pj,i}-\sum_j\Delta f_{p,i,j},\quad P_e=\sum_i A_{ps,i}f_{pe,i}/1000")
+    st.latex(r"\mathrm{Loss}\%=100\left(1-\frac{\sum_i P_{e,i}}{\sum_i P_{j,i}}\right)")
+    st.markdown("#### Force / loss reconciliation")
+    comp = result["components"]
+    show_engineering_table(pd.DataFrame([{"Component":k.title(),"Average stress loss (MPa)":v,"% of total Pj":100*v/result["fpj_mpa"]} for k,v in comp.items()]+
+        [{"Component":"TOTAL","Average stress loss (MPa)":result["fpj_mpa"]-result["fpe_mpa"],"% of total Pj":result["loss_pct"]}]))
+    st.caption("Negative values indicate a stress gain, e.g. elastic extension at permanent-load application.")
+    st.markdown("#### Tendon-by-tendon final stress and force")
+    table=pd.DataFrame(result["tendons"])
+    st.dataframe(table,hide_index=True,use_container_width=True)
+    st.download_button("Download tendon loss results (CSV)", table.to_csv(index=False).encode(), "tendon_final_age_review.csv", "text/csv")
+    st.markdown("#### Loss development")
+    st.line_chart(pd.DataFrame(result["history"]).set_index("age_days")[["loss_pct"]],y_label="Loss / Pj (%)",x_label="Concrete age (days)")
+    st.caption("Do not add this complete total loss to a CSI analysis that already models any of these components. Reconcile the CSI load/stage basis before using equivalent loss inputs.")
+
+
+def render_prestress_effective_prestress_source_map() -> None:
+    code_basis_card("4.6 Effective Prestress / Final-age Loss", "AASHTO LRFD 2020: 5.9.3, 5.9.3.4.1, 5.12.5.3.7, 5.4.2.3",
+                    "Incremental stress history and strain compatibility, using adopted external tendon profiles and explicit construction inputs.")
+    model = D.get("tendon_layout", {}).get("adopted_model") or {}
+    schedule = D.get("tendon_layout", {}).get("actual_strand_schedule") or {}
+    if not adopted_tendon_area_basis(D)["ready"]:
+        st.warning("Import and adopt the matching Section 2.4 tendon layout before calculating losses.")
+        return
+    try:
+        _, problems = validate_schedule(model,schedule)
+        length, span_problems = source_span(D,model)
+    except (ValueError,TypeError,KeyError) as exc:
+        st.error(str(exc));return
+    st.markdown(f"**Nominal span:** {D['project']['span_m']:.3f} m  |  **Imported calculation extent:** {length:.3f} m")
+    if problems or span_problems:
+        st.warning("Confirm the actual tendon / strand schedule in Section 2.4 → Adopted Tendon Data before running the final-age model.")
+        for problem in problems+span_problems: st.write(problem)
+    st.caption("Supported: one simply supported prismatic span, representative concrete age, sequential one-end jacking in one campaign, self-weight released then, one subsequent uniform permanent load, elastic gross section and freely sliding external tendons. Other staging or deviator restraint requires a dedicated time-step analysis.")
+    ps=D["prestress"];m=D["materials"];sec=D["section"]
+    old=ps.get("segmental_time_step_inputs") or {}
+    crsh=update_crsh_derived_parameters()
+    age=float(ps.get("segment_age_at_transport_days",30))+float(ps.get("span_assembly_duration_days",0))
+    final=float(ps.get("tf_days",27000))
+    qsw=float(sec["Ac_m2"])*float(m["gamma_c_kn_m3"])
+    sdl_tot=sdl_totals(D["load_components"]["sdl_components"])
+    track=str(D.get("bridge_model",{}).get("number_of_tracks","Double Track"))
+    suggested_sdl=sdl_tot["single_total"] if "single" in track.lower() else sdl_tot["double_total"]
+    st.markdown("#### Construction and material inputs")
+    st.caption(f"Section 3.2 schedule: single track {sdl_tot['single_total']:.2f} kN/m; double track {sdl_tot['double_total']:.2f} kN/m. Confirm the actual sustained load and age; suggested inputs are not accepted as actual stage data.")
+    # All proposed values in one form; explicitly save only when user runs.
+    key=f"segmental_loss_run_{_project_widget_epoch()}_{model.get('model_fingerprint')}"
+    with st.form(key):
+        c1,c2,c3=st.columns(3)
+        with c1:
+            tj=st.number_input("Representative age at jacking (days)",min_value=.1,value=float(old.get("jack_age_days",max(.1,age))),step=1.)
+            tc=st.number_input("End of curing / drying start age (days)",min_value=0.,value=float(old.get("curing_age_days",7)),step=1.)
+            tf=st.number_input("Final concrete age (days)",min_value=1.,value=float(old.get("final_age_days",final)),step=100.)
+        with c2:
+            eci=st.number_input("Concrete modulus at stressing Eci (MPa)",min_value=1.,value=float(old.get("eci_mpa",m["Ec_mpa"])),step=100.)
+            sw=st.number_input("Released self-weight (kN/m)",min_value=0.,value=float(old.get("self_weight_kn_m",qsw)),step=1.)
+            sdl=st.number_input("Sustained SDL (kN/m)",min_value=0.,value=float(old.get("sdl_kn_m",suggested_sdl)),step=1.)
+            sd=st.number_input("Age of SDL application (days)",min_value=.1,value=float(old.get("sdl_age_days",max(age,90))),step=1.)
+        with c3:
+            vs=st.number_input("Exposed V/S (in.)",min_value=.01,value=float(old.get("vs_in",crsh["V_over_S_in"])),step=.1)
+            cm=st.number_input("Creep calibration factor",min_value=.01,value=float(old.get("creep_multiplier",1)),step=.05)
+            sm=st.number_input("Shrinkage calibration factor",min_value=.01,value=float(old.get("shrink_multiplier",1)),step=.05)
+        st.caption(f"Existing inputs: fci {m['fci_mpa']:.2f} MPa · RH {ps['RH_percent']:.1f}% · μ {ps['mu_external']:.3f} · K {ps['wobble_external_per_m']:.6f}/m · anchor set {ps['anchor_set_mm']:.2f} mm. Edit material / CR&SH / friction / anchorage in their existing pages.")
+        st.markdown("#### External deviators and steel relaxation")
+        c1,c2,c3=st.columns(3)
+        with c1:
+            angle=st.number_input("Extra angle per deviator (rad)",min_value=0.,max_value=.3,value=float(old.get("deviator_allowance_rad",.04)),step=.005,format="%.3f")
+        with c2:
+            r70=st.number_input("1000 h relaxation at 70% fpu (%)",min_value=0.,value=float(old.get("relaxation_70_pct",m.get("relaxation_70_pct",2.5))),step=.1)
+        with c3:
+            r80=st.number_input("1000 h relaxation at 80% fpu (%)",min_value=0.,value=float(old.get("relaxation_80_pct",m.get("relaxation_80_pct",4.5))),step=.1)
+        st.caption("Article 5.9.3.2.2b: extra angle at physical deviators only; use zero only for precisely controlled geometry. Relaxation uses entered manufacturer reference at 1000 h with log-time extrapolation and evolving stress, an engineering model assumption (not the nonsegmental lump-sum equation). Confirm product data, calibration and application to final duration.")
+        acknowledged=st.checkbox("I reviewed the representative model scope, actual stage/load inputs, PT hardware and material/relaxation data",value=False)
+        run=st.form_submit_button("Calculate final-age fpe and total losses")
+    if run:
+        ps.pop("segmental_time_step_result", None)
+        if not acknowledged:
+            st.error("Review assumptions and confirm the inputs before calculating.")
+        elif problems or span_problems:
+            st.error("Resolve tendon/FEA source and schedule warnings first.")
+        else:
+            cfg=dict(jack_age_days=tj,curing_age_days=tc,final_age_days=tf,eci_mpa=eci,self_weight_kn_m=sw,sdl_kn_m=sdl,sdl_age_days=sd,vs_in=vs,creep_multiplier=cm,shrink_multiplier=sm,deviator_allowance_rad=angle,relaxation_70_pct=r70,relaxation_80_pct=r80)
+            try:
+                with st.spinner("Solving incremental stress history and checking time/space convergence..."):
+                    coarse=solve_segmental_loss(D,model,schedule,cfg,cells=80,steps=100)
+                    result=solve_segmental_loss(D,model,schedule,cfg,cells=160,steps=200)
+                delta=abs(result["loss_pct"]-coarse["loss_pct"])
+                if delta>.25:
+                    st.error(f"Discretization difference {delta:.3f} percentage points exceeds 0.25. Review convergence; result not saved.")
+                else:
+                    result["convergence_loss_pct_points"]=delta
+                    result["input_fingerprint"]=segmental_loss_fingerprint(D,model,schedule,cfg)
+                    ps["segmental_time_step_inputs"]=cfg
+                    ps["segmental_time_step_result"]=result
+            except (ValueError,TypeError,KeyError,ArithmeticError,np.linalg.LinAlgError) as exc:
+                st.error(f"Cannot calculate this case: {exc}")
+    result=_segmental_current_result()
+    if result:
+        _show_segmental_result(result)
+        st.caption(f"Mesh/time refinement difference: {result['convergence_loss_pct_points']:.3f} percentage points.")
+    else:
+        st.info("No current final-age result. Complete inputs and calculate; older results are not used when sources change.")
+    st.caption("This release does not adopt fpe into Sections 6–9. Segmental staged design requires confirmation of actual segment ages, restraint, deviations, material tests and load history.")
+    
+
 def page_prestress_losses(sub: str) -> None:
     st.subheader(get_workspace("4 Prestress Losses")["title"])
     psloss_tab_labels = get_workspace("4 Prestress Losses")["subpages"]
@@ -9992,6 +10250,8 @@ def page_prestress_losses(sub: str) -> None:
     if sub == "4.1 General":
         render_prestress_losses_source_gate_panel()
         return
+    if sub in {"4.2 Friction","4.3 Anchor Set","4.4 Elastic Shortening","4.5 Time-Dependent Losses"}:
+        st.warning("Legacy component diagnostic only — not adopted into the incremental final-age calculation in 4.6.")
     summary = prestress_loss_summary(prestress_inputs())
     if sub == "4.2 Friction":
         render_prestress_friction_source_model()
@@ -10055,7 +10315,7 @@ def _sync_fea_stage_upload(uploaded: Any, stage: str) -> None:
     imports = _fea_stage_imports()
     attempts = _fea_import_attempts()
     current = imports.get(stage, {})
-    if fingerprint and current.get("sha256") == fingerprint:
+    if fingerprint and current.get("sha256") == fingerprint and current.get("parser_revision") == SOURCE_PARSER_REVISION:
         return
     filename = getattr(uploaded, "name", f"Bridge Forces_{STAGE_LABELS[stage]}.xlsx")
     attempted_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -10873,9 +11133,10 @@ def _render_fea_import_hub() -> None:
         unsafe_allow_html=True,
     )
     _render_fea_csibridge_source_guide()
+    st.caption("CSiBridge table tree: ANALYSIS RESULTS → Structure Output → Other Output Items → Bridge Object Forces. To filter one span, open the table and use Format-Filter-Sort → Filter Table (BridgeObj), then File → Export Current Table → To Excel.")
     with st.expander("Source import and envelope policy", expanded=False):
         st.markdown(
-            "The importer retains source fields P, V2, T, M3, SectCutNum, Distance, Before/After identity, OutputCase, "
+            "The importer retains source fields P, V2, T, M3, optional V3 and M2 for additional-component audit, SectCutNum, Distance, Before/After identity, OutputCase, "
             "StepType, source semantics, filename, and SHA-256. SINGLE STATE rows preserve one simultaneous "
             "force vector. COMPONENT ENVELOPE rows are component-wise Max/Min output and must not be interpreted "
             "as one simultaneous source-force state. The app displays P (Axial), V2 (Vy), T (Torsion), and M3 (Mx) while retaining the original field names for audit traceability."
@@ -10955,7 +11216,43 @@ def _render_fea_import_hub() -> None:
     with cols[2]:
         card("FEA SOURCE PACKAGE", package["status"], package["note"], package["mode"])
     with cols[3]:
-        card("DOWNSTREAM CONNECTION", downstream_status, "Sections 6–9 still use BG40/keyed demands." if downstream_status != "CONNECTED" else "Imported source package is connected to downstream checks.", "warn" if downstream_status != "CONNECTED" else "pass")
+        card("DOWNSTREAM CONNECTION", downstream_status, "Sections 6–9 project design not evaluated." if downstream_status != "CONNECTED" else "Imported source package is connected to downstream checks.", "warn" if downstream_status != "CONNECTED" else "pass")
+
+
+    if package["ready"]:
+        render_fea_additional_source_audit(imports)
+
+
+def render_fea_additional_source_audit(imports: dict[str, Any]) -> None:
+    st.markdown("### Engineering source review")
+    rows = []
+    for stage, label in STAGE_LABELS.items():
+        payload = imports.get(stage, {})
+        if stage_source_status(payload, str(D["project"]["bridge_object"]))["status"] != "READY":
+            continue
+        summary = payload.get("summary", {})
+        control = payload.get("program_control", {})
+        rows.append({"Stage": label, "Source program": control.get("ProgramName", "—"),
+                     "Source BridgeCode": control.get("BridgeCode", "—"),
+                     "Cut extent (m)": f"{summary.get('distance_min_m', 0):.3f}–{summary.get('distance_max_m', 0):.3f}",
+                     "Cuts": summary.get("sect_cuts", 0), "Unique distances": summary.get("unique_distances", 0)})
+    if not rows:
+        return
+    show_engineering_table(pd.DataFrame(rows))
+    st.caption("Imported stations retain their original distances (no scaling). Nominal span is separate; where compatible, the adopted tendon profile establishes the calculation extent for the loss review. Before/After cuts retain separate identities.")
+    findings = source_audit_findings(imports, D["project"])
+    if findings:
+        st.warning("Source validation does not confirm code/load factors, force-axis mapping or the design adequacy of omitted components.")
+        with st.expander("Review code metadata and additional V3 / M2 components", expanded=True):
+            show_engineering_table(pd.DataFrame(findings))
+    with st.expander("Full signed component-extrema audit (independent scalar bounds)", expanded=False):
+        for stage, label in STAGE_LABELS.items():
+            payload = imports.get(stage, {})
+            if stage_source_status(payload, str(D["project"]["bridge_object"]))["status"] != "READY":
+                continue
+            st.markdown(f"**{label}**")
+            show_engineering_table(pd.DataFrame(component_source_audit(payload)))
+        st.caption("Sources shown for each component independently; different maxima must not be treated as concurrent forces.")
 
 
 def _render_fea_source_qa() -> None:
@@ -10969,7 +11266,23 @@ def _render_fea_source_qa() -> None:
         return
 
     package = source_package_gate(imports, active_span)
+    # Nominal span is project metadata. The reviewed uploaded profile and cut map
+    # define the actual calculation extent (e.g. bearing setbacks).
+    adopted = D.get("tendon_layout", {}).get("adopted_model") or {}
+    profile_extent = None
+    extent_issues = []
+    if adopted_tendon_area_basis(D)["ready"]:
+        profile_extent, extent_issues = source_span(D, adopted)
+        if not extent_issues and profile_extent > 0:
+            span_m = profile_extent
     gates = package_integrity_gates(imports, active_span, span_m=span_m)
+    if extent_issues:
+        gates.append({"Stage": "Cross-stage package", "Gate": "Tendon / cut extent reconciliation",
+                      "Status": "REVIEW", "Evidence": "; ".join(extent_issues), "Gate severity": "BLOCKING"})
+    if profile_extent is not None:
+        st.caption(f"Nominal span: {D['project']['span_m']:.3f} m · Imported tendon extent: {profile_extent:.3f} m · No station rescaling.")
+        if not extent_issues:
+            st.caption("The matching imported tendon/cut extent is used for source QA and the Section 4.6 loss review; support geometry is not inferred.")
     non_ready = [row for row in gates if row.get("Status") != "READY"]
     qa_ready = package.get("ready") and not non_ready
     downstream = D.setdefault("fea_results", {}).setdefault("downstream_connection", {})
@@ -11040,6 +11353,7 @@ def _render_fea_source_qa() -> None:
                     status.get("status", "PENDING"),
                 ]
             )
+        render_fea_additional_source_audit(imports)
         st.markdown("### Source package inventory")
         show_engineering_table(
             pd.DataFrame(
@@ -11248,24 +11562,46 @@ def _render_fea_downstream_connection_banner(module_label: str) -> None:
     package = source_package_gate(imports, active_span)
     downstream = D.setdefault("fea_results", {}).setdefault("downstream_connection", {})
     status = str(downstream.get("status", "NOT YET CONNECTED"))
-    if package["ready"] and status != "CONNECTED":
-        st.markdown(
-            f'<div class="warn-box"><b>{escape(module_label)} FEA connection:</b> NOT YET CONNECTED. '
-            'Section 5 contains a validated three-stage source package, but this workspace still uses the existing '
-            'BG40/keyed demand values. Do not attribute the results below to the imported workbooks.</div>',
-            unsafe_allow_html=True,
-        )
-    elif not package["ready"]:
-        st.markdown(
-            f'<div class="warn-box"><b>{escape(module_label)} FEA source:</b> Section 5 source package is incomplete or requires review. '
-            'The results below remain on the existing BG40/keyed basis.</div>',
-            unsafe_allow_html=True,
-        )
+    if package["ready"]:
+        st.warning(f"{module_label} FEA connection: NOT YET CONNECTED. Section 5 has a validated source package; no project design check is connected in this release.")
+    else:
+        st.warning(f"{module_label} FEA source: incomplete or requires review. No project design check is connected in this release.")
+
+
+def _reference_design_preview() -> bool:
+    return reference_preview_allowed(D.get("project", {}), _fea_stage_imports())
+
+
+def _render_unconnected_design_preview(module: str, sub: str, stage_components: list[tuple[str, tuple[str, ...]]]) -> bool:
+    """Return True for real projects: expose source evidence, never show reference PASS as project design."""
+    if _reference_design_preview():
+        st.info("BG40 reference demonstration only — these keyed values are not a project design certificate.")
+        return False
+    st.warning("DESIGN NOT EVALUATED — capacity / stress / displacement solver not connected to current project. BG40 keyed values and PASS indicators are withheld.")
+    if not stage_components:
+        st.info("Bridge Object Forces contains forces, not displacement. A dedicated CSiBridge displacement/deformation result export and service load-case mapping are required.")
+        return True
+    imports = _fea_stage_imports()
+    active = str(D.get("project", {}).get("bridge_object", ""))
+    package = source_package_gate(imports, active)
+    if not package["ready"]:
+        st.info("Complete and reconcile all three source files in 5.1 before reviewing this project demand.")
+        return True
+    st.markdown("### Imported demand — review only")
+    st.caption(f"{escape(active)} · {sub} · independent signed extrema, not a design interaction check")
+    for stage, components in stage_components:
+        payload = imports[stage]
+        st.markdown(f"**{STAGE_LABELS[stage]}**")
+        show_engineering_table(pd.DataFrame(component_source_audit(payload, components)))
+    st.caption("The original local source labels, signs, station side and Excel row are retained. No DCR, design admissibility or required reinforcement has been calculated from these values.")
+    return True
 
 
 def page_uls_flexure(sub: str) -> None:
     st.subheader(get_workspace("6 ULS Flexure")["title"])
     _render_fea_downstream_connection_banner("ULS Flexure")
+    if _render_unconnected_design_preview("ULS Flexure", sub, [("uls", ("P", "M3", "M2"))]):
+        return
     flex = D["uls_flexure"]
     if sub == "6.1 Basis":
         st.markdown("ULS flexure uses AASHTO LRFD 2020 Section 5 resistance with external/unbonded tendon stress checks and FEA factored moment demand.")
@@ -11290,6 +11626,8 @@ def page_uls_flexure(sub: str) -> None:
 def page_uls_shear_torsion(sub: str) -> None:
     st.subheader(get_workspace("7 ULS Shear / Torsion")["title"])
     _render_fea_downstream_connection_banner("ULS Shear / Torsion")
+    if _render_unconnected_design_preview("ULS Shear / Torsion", sub, [("uls", ("V2", "V3", "T"))]):
+        return
     m, s, l = D["materials"], D["section"], D["loads"]
     snap = engineering_snapshot()
     phi_v = snap["phi_v"]
@@ -11330,6 +11668,8 @@ def page_uls_shear_torsion(sub: str) -> None:
 def page_sls_stress(sub: str) -> None:
     st.subheader(get_workspace("8 SLS Stress")["title"])
     _render_fea_downstream_connection_banner("SLS Stress")
+    if _render_unconnected_design_preview("SLS Stress", sub, [("transfer", ("P", "M3", "M2")), ("service", ("P", "M3", "M2"))]):
+        return
     sls = D["sls_stress"]
     if sub == "8.1 Basis":
         st.markdown("SLS stress check is organized by transfer and final stages, with top and bottom fiber stress cards.")
@@ -11349,6 +11689,9 @@ def page_sls_stress(sub: str) -> None:
 
 def page_deflection(sub: str) -> None:
     st.subheader(get_workspace("9 Deflection")["title"])
+    _render_fea_downstream_connection_banner("Deflection")
+    if _render_unconnected_design_preview("Deflection", sub, []):
+        return
     df = D["deflection"]
     if sub == "9.1 Criteria":
         editable_value(["deflection", "limit_live_load_mm"], "Live-load deflection limit (mm)", 1.0)
@@ -11384,7 +11727,7 @@ def render_report_qa_fea_source_snapshot() -> None:
         consistency = package["station_consistency"]
         card("STATION MAP", consistency["status"], consistency["note"], consistency["mode"])
     with cols[2]:
-        card("DOWNSTREAM CONNECTION", downstream_status, "Sections 6–9 still use BG40/keyed demands." if downstream_status != "CONNECTED" else "Current imported package feeds downstream checks.", "warn" if downstream_status != "CONNECTED" else "pass")
+        card("DOWNSTREAM CONNECTION", downstream_status, "Sections 6–9 project design not evaluated." if downstream_status != "CONNECTED" else "Current imported package feeds downstream checks.", "warn" if downstream_status != "CONNECTED" else "pass")
     rows = []
     for stage in ("uls", "transfer", "service"):
         payload = imports.get(stage, {})
@@ -11401,6 +11744,8 @@ def page_report_qa(sub: str) -> None:
     issues, counts, workflow = active_qa()
     snap = engineering_snapshot()
     if sub == "QA Summary":
+        if not _reference_design_preview():
+            st.warning("DESIGN NOT EVALUATED — source QA is not engineering design acceptance; Sections 6–9 remain disconnected.")
         c1, c2, c3, c4 = st.columns(4)
         with c1: card("Errors", str(counts["ERROR"]), "Blocking engineering issues", "fail" if counts["ERROR"] else "pass")
         with c2: card("Warnings", str(counts["WARNING"]), "Engineer review required" if counts["WARNING"] else "No warnings", "warn" if counts["WARNING"] else "pass")
@@ -11423,26 +11768,38 @@ def page_report_qa(sub: str) -> None:
     else:
         ld = load_derived()
         psloss_state = _psloss_source_gate_state()
+        result_summary = (
+            f"REFERENCE ONLY — BG40 keyed values; not a current-project design check.\n"
+            f"- Baseline flexure max DCR = {D['uls_flexure']['max_dcr']:.3f}\n"
+            f"- Reference transverse D/C = {snap['transverse_check']['DCR_governing']:.3f}\n"
+            f"- Reference SLS status = {D['sls_stress']['status']}\n"
+            f"- Reference deflection utilization = {D['deflection']['ll_utilization_percent']:.1f}%"
+            if _reference_design_preview() else
+            "DESIGN NOT EVALUATED — Sections 6–9 are not connected to the current project. No project DCR, PASS, stress or deflection result is available."
+        )
+        current_loss = _segmental_current_result()
+        loss_summary = ("ENGINEER REVIEW REQUIRED — representative final-age estimate only; not adopted.\n"
+                        f"- Imported calculation extent = {current_loss['span_m']:.3f} m\n"
+                        f"- Pj total = {current_loss['pj_kn']:.2f} kN; Pe mean total = {current_loss['pe_kn']:.2f} kN\n"
+                        f"- fpe,avg = {current_loss['fpe_mpa']:.2f} MPa; total loss = {current_loss['loss_pct']:.2f}% of Pj"
+                        if current_loss else "No current final-age prestress loss estimate. Complete Sections 2.4 and 4.6.")
         report_md = f"""
-# Segmental Box Girder Pro — COMMERCIAL.UI.SIDEBAR.2 Summary
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.TIMESTEP.1 Summary
 
 ## Project
 - Bridge object: {D['project']['bridge_object']}
-- Span length: {D['project']['span_m']} m
+- Nominal span length: {D['project']['span_m']} m
 - Design basis: {D['project']['design_code']}
 - Tendon system: {D['project']['tendon_system']}
 - Project schema: {PROJECT_SCHEMA_VERSION}
 
 ## Governing Results
-- ULS flexure max DCR = {D['uls_flexure']['max_dcr']:.3f}
-- ULS shear/torsion governing D/C = {snap['transverse_check']['DCR_governing']:.3f}
-- SLS stress status = {D['sls_stress']['status']}
-- LL deflection utilization = {D['deflection']['ll_utilization_percent']:.1f}%
+{result_summary}
 
 ## FEA Source Package
 - Section 5 source-package status = {source_package_gate(_fea_stage_imports(), str(D.get('project', {}).get('bridge_object', '')))['status']}
 - Downstream connection = {D.get('fea_results', {}).get('downstream_connection', {}).get('status', 'NOT YET CONNECTED')}
-- Sections 6–9 remain on existing BG40/keyed demands until a separately reviewed connection milestone.
+- Sections 6–9 are not connected. BG40 values remain a separate reference; no current project design result is certified.
 
 ## QA Gate
 - Errors: {counts['ERROR']}
@@ -11466,25 +11823,16 @@ def page_report_qa(sub: str) -> None:
 - Stressing basis = {psloss_state['stressing_basis'].get('status', 'BLOCKED')}; {psloss_state['stressing_basis'].get('stressing_mode', 'Confirm JackFrom')}.
 - Jacking force rule = Pj/tendon is tendon axial force; one-end/two-end stressing controls friction/anchor-set distribution and must not double total prestressing force.
 
-## COMMERCIAL.UI.SIDEBAR.2 Notes
-- Report / QA now displays the Prestress Losses source gate, stressing-basis gate, adopted tendon readiness register, friction and anchor-set formula-trace snapshots, and Loads handoff snapshot.
-- COMMERCIAL.UI.SIDEBAR.1 removes the always-visible sidebar project-status diagnostics, DCR cards, and schema trace from the sidebar so the sidebar stays focused on navigation and controls; QA/DCR/schema diagnostics remain available in Project Dashboard and Report / QA.
-- COMMERCIAL.UI.SIDEBAR.2 removes the global Figure System control from the sidebar. On-screen figures default to Interactive review, while Report / QA and export workflows force Report preview figure config internally so users do not need to toggle a global setting before generating report output.
-- Detailed final prestress-loss adoption equations are intentionally not changed in this milestone.
-- The source gate blocks detailed loss calculation unless tendon, JackFrom / stressing basis, section, CR&SH, and span/stage sources are ready.
-- PSLOSS.20 keeps the completed Friction, Anchor Set, Elastic Shortening, and Time-Dependent Losses preview pages aligned with the shared component loss / fpj percent basis and non-cumulative interpretation; final combination remains deferred to 4.6 Effective Prestress.
-- PSLOSS.21 adds a source-gated relaxation preview with method, steel-class, and stress-basis selectors; the relaxation component is reported to 4.6 as preview-only and is not adopted into final effective prestress.
-- PSLOSS.22 renames 4.5 to Time-Dependent Losses and splits the workflow into internal Overview, Creep, Shrinkage, Relaxation, and Handoff to 4.6 tabs without changing formulas or preview values.
-- PSLOSS.23 polishes the Time-Dependent Losses handoff table so relaxation, the total time-dependent preview subtotal, and fpx after time-dependent preview are reported consistently before 4.6, without changing formulas or preview values.
-- PSLOSS.24 fixes 4.1 General CR&SH source-gate compatibility by avoiding direct `state["factors"]` access when the page receives the general source-gate state or an older migrated project state; it displays compatibility-safe CR&SH handoff rows instead of crashing.
-- COMMERCIAL.UI.PSLOSS.1 standardizes the 4 Prestress Losses in-page subpage navigation with the horizontal radio pattern used by 3 Loads, while preserving all source-gated component previews and 4.6 Effective Prestress as the final combination gate.
-- COMMERCIAL.UI.BRIDGE.1 standardizes the 2 Bridge Geometry / Section Properties in-page subpage navigation with the same horizontal radio pattern used by 3 Loads and 4 Prestress Losses, while preserving all geometry, section-property, tendon-reference, and QA logic/results.
-- COMMERCIAL.UI.BRIDGE.2 standardizes the internal 2.3 Section Properties and 2.4 Tendon Layout Reference tabs with the same horizontal radio navigation pattern while preserving all geometry, section, tendon, QA, and downstream source logic/results.
-- Formula logic for DL, SDL, LL+IM, LF/HF, CF, Wind, CR&SH, EQ, and detailed prestress losses was not changed.
-- The legacy keyed friction-group page was replaced by the adopted-profile friction source model; downstream final loss adoption remains unchanged.
+## Final-age Prestress Review
+{loss_summary}
+- AASHTO LRFD 2020 5.9.3.4.1: segmental final design requires time-step analysis.
+- Imported extent is not rescaled to nominal span. Actual support geometry and stage/material input data remain subject to engineering review.
+- This representative time-step model is not approved for downstream design; reconciliation with staged CSiBridge analysis is required.
+- Formula logic for DL, SDL, LL+IM, LF/HF, CF, Wind, CR&SH and EQ is unchanged in this release.
+- COMMERCIAL.UI.SIDEBAR.2 removes the global Figure System control; report figure mode remains automatic.
 """
         st.markdown(report_md)
-        st.download_button("Download Markdown Summary", report_md.encode("utf-8"), "segmental_box_girder_ui_bridge1_summary.md", "text/markdown", use_container_width=True)
+        st.download_button("Download Markdown Summary", report_md.encode("utf-8"), "segmental_box_girder_psloss_timestep1_summary.md", "text/markdown", use_container_width=True)
 
 
 # -----------------------------------------------------------------------------
@@ -11510,7 +11858,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
-        st.caption("App release: COMMERCIAL.FEA.GUIDE.1")
+        st.caption("App release: COMMERCIAL.PSLOSS.TIMESTEP.1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

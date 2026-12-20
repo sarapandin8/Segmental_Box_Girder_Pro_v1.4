@@ -10,6 +10,9 @@ import pandas as pd
 
 
 FORCE_COMPONENTS = ("P", "V2", "T", "M3")
+# Additional source channels are retained for audit, not silently assumed zero.
+AUDIT_COMPONENT_UNITS = {"V3": "KN", "M2": "KN-m"}
+SOURCE_PARSER_REVISION = 2
 STAGE_LABELS = {
     "uls": "ULS",
     "transfer": "Transfer Stage",
@@ -88,10 +91,11 @@ def _normalise_force_sheet(raw: pd.DataFrame, *, stage: str) -> tuple[pd.DataFra
     unit_row = header_row + 1
     if unit_row >= len(raw):
         raise FEAResultImportError("The Bridge Object Forces unit row is missing.")
-    units = {name: _clean_text(raw.iloc[unit_row, headers.index(name)]) for name in EXPECTED_UNITS}
+    expected_units = {**EXPECTED_UNITS, **{name: unit for name, unit in AUDIT_COMPONENT_UNITS.items() if name in headers}}
+    units = {name: _clean_text(raw.iloc[unit_row, headers.index(name)]) for name in expected_units}
     unit_issues = [
         f"{name}={units.get(name) or '-'} (expected {expected})"
-        for name, expected in EXPECTED_UNITS.items()
+        for name, expected in expected_units.items()
         if (units.get(name) or "").upper() != expected.upper()
     ]
     if unit_issues:
@@ -114,16 +118,19 @@ def _normalise_force_sheet(raw: pd.DataFrame, *, stage: str) -> tuple[pd.DataFra
         "CaseType",
         "StepType",
         *FORCE_COMPONENTS,
+        *(name for name in AUDIT_COMPONENT_UNITS if name in headers),
     ]
     data = data[keep].copy()
-    data.insert(0, "SourceRow", range(unit_row + 2, unit_row + 2 + len(data)))
+    # The original DataFrame index is the zero-based Excel row, even after blank rows are dropped.
+    data.insert(0, "SourceRow", data.index + 1)
+    numeric_columns = ("SectCutNum", "Distance", *FORCE_COMPONENTS, *(name for name in AUDIT_COMPONENT_UNITS if name in headers))
 
     for name in ("BridgeObj", "LocType", "OutputCase", "CaseType", "StepType"):
         data[name] = data[name].map(_clean_text)
-    for name in ("SectCutNum", "Distance", *FORCE_COMPONENTS):
+    for name in numeric_columns:
         data[name] = pd.to_numeric(data[name], errors="coerce")
 
-    bad_numeric = {name: int(data[name].isna().sum()) for name in ("SectCutNum", "Distance", *FORCE_COMPONENTS)}
+    bad_numeric = {name: int((~data[name].map(isfinite)).sum()) for name in numeric_columns}
     bad_numeric = {name: count for name, count in bad_numeric.items() if count}
     if bad_numeric:
         detail = ", ".join(f"{name}: {count}" for name, count in bad_numeric.items())
@@ -274,7 +281,7 @@ def _record_dicts(frame: pd.DataFrame) -> list[dict[str, Any]]:
         for key, value in item.items():
             if key in {"SourceRow", "SectCutNum"}:
                 record[key] = int(value)
-            elif key in {"Distance", *FORCE_COMPONENTS}:
+            elif key in {"Distance", *FORCE_COMPONENTS, *AUDIT_COMPONENT_UNITS}:
                 record[key] = float(value)
             else:
                 record[key] = _clean_text(value)
@@ -341,11 +348,19 @@ def read_csibridge_force_workbook(
         raise FEAResultImportError("A SectCutNum maps to more than one Distance/LocType identity.")
     if stage == "transfer":
         _validate_transfer_single_state(frame)
+    else:
+        for case, group in frame.groupby("OutputCase"):
+            steps = set(group["StepType"])
+            if steps not in ({""}, {"Max", "Min"}):
+                raise FEAResultImportError(
+                    f"{case} must contain either one single state or both Max and Min, not {sorted(steps)}."
+                )
 
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     semantics = source_semantics_summary(frame)
     payload = {
         "valid": True,
+        "parser_revision": SOURCE_PARSER_REVISION,
         "stage": stage,
         "stage_label": STAGE_LABELS[stage],
         "filename": str(filename or f"Bridge Forces_{STAGE_LABELS[stage]}.xlsx"),

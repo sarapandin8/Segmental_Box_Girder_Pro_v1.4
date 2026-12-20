@@ -16,6 +16,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+from math import isfinite, isclose
 from typing import Any
 
 
@@ -380,6 +381,39 @@ def build_tendon_detailed_qa_integrity(
     return checks
 
 
+def adopted_tendon_area_basis(project: dict[str, Any]) -> dict[str, Any]:
+    """Resolve locked areas from actual tendon rows, never nominal strand inputs."""
+    tl = project.get("tendon_layout", {})
+    model = tl.get("adopted_model") or {}
+    locked = bool(model or tl.get("adopted_model_fingerprint"))
+    result = {"locked": locked, "ready": False, "note": "No adopted tendon source."}
+    if not locked:
+        return result
+    result["note"] = "Adopted tendon source is invalid or does not match the active BridgeObj."
+    span = str(project.get("project", {}).get("bridge_object") or "").strip()
+    if not isinstance(model, dict) or not model.get("valid") or not span or model.get("active_bridge_object") != span:
+        return result
+    recorded_fp = tl.get("adopted_model_fingerprint")
+    if recorded_fp and recorded_fp != tendon_model_fingerprint(model):
+        result["note"] = "Adopted tendon fingerprint does not match the saved snapshot."
+        return result
+    rows = model.get("tendons") or []
+    try:
+        areas = [float(row["area_mm2"]) for row in rows]
+        total = float(model["total_area_mm2"])
+        counts = [int(row.get("strand_count") or 0) for row in rows]
+    except (TypeError, ValueError, KeyError, OverflowError):
+        result["note"] = "Adopted tendon areas are incomplete or invalid."
+        return result
+    if not areas or not all(isfinite(a) and a > 0 for a in areas) or not isclose(sum(areas), total, rel_tol=1e-9, abs_tol=1e-6):
+        result["note"] = "Adopted tendon areas do not reconcile with the source total."
+        return result
+    uniform = counts[0] if len(set(counts)) == 1 and counts[0] > 0 else None
+    return {**result, "ready": True, "note": "Adopted CSiBridge General table (source area).",
+            "count": len(areas), "strands_per_tendon": uniform, "average_area_mm2": total / len(areas),
+            "total_area_mm2": total, "inferred_strand_count": sum(counts) if all(c > 0 for c in counts) else None}
+
+
 def adopt_tendon_model(
     tendon_layout: dict[str, Any],
     prestress: dict[str, Any],
@@ -407,6 +441,11 @@ def adopt_tendon_model(
     tendon_layout["adopted_at_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     prestress["num_tendons"] = int(summary["tendon_count"])
+    # Strand count is inferred using the workbook parser's nominal strand basis.
+    # Source tendon areas remain authoritative even if material nominal area differs.
+    counts = {int(t.get("strand_count") or 0) for t in snapshot.get("tendons", [])}
+    if len(counts) == 1 and next(iter(counts)) > 0:
+        prestress["strands_per_tendon"] = next(iter(counts))
     prestress["Aps_per_tendon_mm2"] = float(summary["Aps_per_tendon_mm2"])
     prestress["Aps_total_mm2"] = float(summary["Aps_total_mm2"])
     prestress["dp_avg_end_m"] = float(summary["dp_avg_end_m"])

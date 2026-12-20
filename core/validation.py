@@ -628,6 +628,94 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
                     )
                 )
 
+    if ready_stages:
+        from core.fea_audit import source_audit_findings
+
+        findings = source_audit_findings(stage_imports, p)
+        if any(r["Review"] == "Design-code metadata" for r in findings):
+            issues.append(ValidationIssue(
+                "WARNING", "FEA Results",
+                "CSiBridge source design-code metadata differs from or is absent relative to the active design basis.",
+                recommendation="Review actual load cases, combination factors and prestress states; do not infer code compliance from Program Control.",
+                issue_code="FEA_CODE_BASIS_REVIEW",
+            ))
+        if any(r["Review"] == "Additional force component" for r in findings):
+            issues.append(ValidationIssue(
+                "WARNING", "FEA Results",
+                "V3 / M2 require source-axis and design-scope review before any project design adoption.",
+                recommendation="Review the engineering source audit in Section 5; missing components are not assumed zero.",
+                issue_code="FEA_ADDITIONAL_COMPONENT_REVIEW",
+            ))
+
+    # Adopted tendon areas must not be inferred from editable material inputs.
+    from core.tendon_adoption import adopted_tendon_area_basis
+    from core.fea_audit import reference_preview_allowed
+
+    basis = adopted_tendon_area_basis(project)
+    if basis["locked"] and not basis["ready"]:
+        issues.append(ValidationIssue(
+            "ERROR", "Prestress losses", basis["note"],
+            recommendation="Review and adopt the matching Section 2.4 source.",
+            issue_code="TENDON_AREA_SOURCE_INVALID",
+        ))
+    elif basis["ready"]:
+        if abs(float(ps.get("Aps_total_mm2", 0.0)) - basis["total_area_mm2"]) > 1e-6:
+            issues.append(ValidationIssue(
+                "ERROR", "Prestress losses", "Saved prestress area differs from the adopted CSI area.",
+                recommendation="Reconcile the Section 1.2 Materials / Section 2.4 tendon source before design use.",
+                issue_code="TENDON_AREA_SUMMARY_MISMATCH",
+            ))
+        count = basis["inferred_strand_count"]
+        if count and abs(count * float(m.get("strand_area_mm2", 0.0)) - basis["total_area_mm2"]) > 0.01:
+            issues.append(ValidationIssue(
+                "WARNING", "Materials", "Nominal strand-area input differs from imported tendon area using the inferred strand count.",
+                recommendation="Confirm actual strand count and nominal area; do not overwrite the adopted CSI area.",
+                issue_code="TENDON_NOMINAL_AREA_REVIEW",
+            ))
+    elif not reference_preview_allowed(p, stage_imports):
+        issues.append(ValidationIssue(
+            "WARNING", "Prestress losses", "No adopted tendon source for the current project.",
+            recommendation="Import and adopt the matching Section 2.4 tendon workbook before current-project design.",
+            issue_code="TENDON_SOURCE_MISSING",
+        ))
+    if not reference_preview_allowed(p, stage_imports) and "BG40" in str(ps.get("fcgp_stage_source_note", "")):
+        issues.append(ValidationIssue(
+            "WARNING", "Prestress losses", "Concrete stress at prestressing steel level (fcgp) still references the BG40 baseline.",
+            recommendation="Review project-specific transfer stress and effective prestress before connecting capacity/stress calculations.",
+            issue_code="PRESTRESS_STAGE_BASELINE_REVIEW",
+        ))
+
+    if basis["ready"]:
+        from core.segmental_loss import validate_schedule, source_span, input_fingerprint
+        model = project.get("tendon_layout", {}).get("adopted_model") or {}
+        schedule = project.get("tendon_layout", {}).get("actual_strand_schedule") or {}
+        cfg = ps.get("segmental_time_step_inputs") or {}
+        result = ps.get("segmental_time_step_result") or {}
+        try:
+            _, schedule_problems = validate_schedule(model, schedule)
+            _, extent_problems = source_span(project, model)
+            if schedule_problems or extent_problems:
+                issues.append(ValidationIssue(
+                    "WARNING", "Prestress losses", "Actual tendon schedule or calculation extent requires review.",
+                    recommendation="Resolve Section 2.4 tendon size, sequence and imported cut/profile extent.",
+                    issue_code="TENDON_SCHEDULE_REVIEW",
+                ))
+            current = not (schedule_problems or extent_problems) and bool(cfg and result) and (
+                result.get("input_fingerprint") == input_fingerprint(project, model, schedule, cfg))
+            issues.append(ValidationIssue(
+                "WARNING", "Prestress losses",
+                "Representative final-age loss result requires engineering review; not adopted for design." if current
+                else "No current verified final-age prestress loss calculation.",
+                recommendation="Review actual stage history and material data in Section 4.6; no automatic downstream adoption.",
+                issue_code="PRESTRESS_TIMESTEP_REVIEW",
+            ))
+        except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+            issues.append(ValidationIssue(
+                "ERROR", "Prestress losses", "Stored tendon schedule or loss inputs are invalid.",
+                recommendation="Review Sections 2.4 and 4.6 and recalculate.",
+                issue_code="PRESTRESS_TIMESTEP_INVALID",
+            ))
+
     if _is_external_tendon(project):
         issues.append(
             ValidationIssue(
@@ -652,7 +740,10 @@ def workflow_status(project: Dict, issues: list[ValidationIssue] | None = None) 
         ("Prestress Losses", {"Prestress losses"}, "Friction, elastic shortening, creep, shrinkage, relaxation"),
         ("FEA Demand", {"ULS demand / reinforcement", "FEA Results"}, "Three-stage imported force sources and downstream connection state"),
         ("Rail Actions", {"Rail actions"}, "EN centrifugal-force inputs"),
-        ("ULS Shear/Torsion", {"AASHTO 5.8.6"}, "Segmental box-girder shear/torsion design basis"),
+        ("ULS Flexure", {"FEA Results"}, "Current-project design not evaluated; demand handoff only"),
+        ("ULS Shear/Torsion", {"AASHTO 5.8.6", "FEA Results"}, "Segmental box-girder shear/torsion design basis; current-project design not evaluated"),
+        ("SLS Stress", {"FEA Results"}, "Current-project design not evaluated"),
+        ("Deflection", {"FEA Results"}, "Displacement source and design connection pending"),
         ("Report / QA", {"Report"}, "Calculation trace and issue summary"),
     ]
     out = []
