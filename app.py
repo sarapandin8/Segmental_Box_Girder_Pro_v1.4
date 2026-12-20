@@ -10796,6 +10796,75 @@ def _render_final_service_sls() -> None:
         _render_fea_service_component(payload, selected)
 
 
+def _render_fea_csibridge_source_guide() -> None:
+    """Actionable export instructions matching the current three-stage importer."""
+    active_span = str(D.get("project", {}).get("bridge_object", "") or "").strip()
+    with st.container(border=True):
+        st.markdown("#### CSiBridge · FEA force export")
+        st.markdown(
+            "**Source table:** File / Orb → Export → Excel → expand **ANALYSIS RESULTS** "
+            "until **Table: Bridge Object Forces** appears. Select that table only."
+        )
+        st.caption(
+            "Run the required analysis first. Use the full bridge-object result, not Bridge Object Girder Forces, "
+            "Frame Forces or the generic Section Cuts table. Units: kN, m, C."
+        )
+        st.markdown(
+            "**Select Load Cases...** — choose the applicable project load cases / combinations for each export. "
+            "Repeat the export three times; case names depend on the FEA model."
+        )
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown("**ULS**")
+            st.caption(
+                "All approved ULS design combinations. For multi-valued results retain both Max and Min; "
+                "keep any true single-state rows and their source labels. Example file: ULS.xlsx."
+            )
+        with c2:
+            st.markdown("**Transfer Stage**")
+            st.caption(
+                "One reviewed OutputCase at actual transfer / release of the girder. Exactly one simultaneous "
+                "row per SectCutNum; StepType blank. No Max/Min envelope or multi-step rows. Example: Transfer.xlsx."
+            )
+        with c3:
+            st.markdown("**Final Service SLS**")
+            st.caption(
+                "All approved final-service SLS combinations, including applicable permanent, prestress and "
+                "service-load effects at the intended final state. Keep Max and Min for multi-valued "
+                "results and true single-state rows. Example: Final_Service_SLS.xlsx."
+            )
+        st.markdown(
+            f"**Active BridgeObj:** `{escape(active_span) if active_span else '—'}` · "
+            "Export only this bridge object from the same model and use the identical complete section-cut map "
+            "in all three files (SectCutNum, Distance, LocType)."
+        )
+        st.caption(
+            "Save each as .xlsx with the original worksheet name 'Bridge Object Forces', header and units rows. "
+            "If CSiBridge exports .xls, use Excel Save As .xlsx without editing cells. "
+            "Program Control can remain in the workbook."
+        )
+        with st.expander("Detailed export options / required columns", expanded=False):
+            st.markdown(
+                "- In **Modify/Show Options...**, request envelope output (both Max and Min) for applicable "
+                "multi-valued ULS / SLS responses, not step-by-step histories. Scalar extrema are not "
+                "simultaneous forces. For Transfer, select a genuine single-state case/combination at transfer; "
+                "do not delete steps or relabel an envelope to force acceptance.\n"
+                "- Alternative path: **Home → Display → Show Tables**; select the same Bridge Object Forces "
+                "table and cases, then use the table export option.\n"
+                "- Verify the selected object and all output stations before saving. Preserve both Before and "
+                "After rows where present; every selected OutputCase/StepType must cover the same complete "
+                "section-cut map.\n"
+                "- Required fields: BridgeObj, SectCutNum, Distance, LocType, OutputCase, CaseType, P, V2, "
+                "T, M3. Keep StepType for ULS and Final Service SLS. It may be absent or blank for Transfer.\n"
+                "- Units: Distance = m; P and V2 = kN; T and M3 = kN-m. The source workbook must already "
+                "contain the intended load combinations; this import does not generate or verify their factors."
+            )
+            st.markdown(
+                "[CSiBridge help — Export Excel](https://docs.csiamerica.com/help-files/csibridge/Orb/Export/Export_Excel.htm) "
+                "· [Choose Tables / output selection](https://docs.csiamerica.com/help-files/csibridge/Orb/Settings/Database_Tables/Choose_Tables_For_Form.htm)"
+            )
+
+
 def _render_fea_import_hub() -> None:
     st.markdown(
         '<div class="note-box"><b>FEA.5D source policy:</b> upload separate CSiBridge <b>ULS</b>, '
@@ -10803,6 +10872,7 @@ def _render_fea_import_hub() -> None:
         'stores source data only; Sections 6–9 are not yet connected.</div>',
         unsafe_allow_html=True,
     )
+    _render_fea_csibridge_source_guide()
     with st.expander("Source import and envelope policy", expanded=False):
         st.markdown(
             "The importer retains source fields P, V2, T, M3, SectCutNum, Distance, Before/After identity, OutputCase, "
@@ -11440,7 +11510,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
-        st.caption("App release: COMMERCIAL.TENDON.WORKBOOK.1")
+        st.caption("App release: COMMERCIAL.FEA.GUIDE.1")
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

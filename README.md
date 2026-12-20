@@ -1,3 +1,24 @@
+# Segmental Box Girder Pro — COMMERCIAL.FEA.GUIDE.1
+
+Based on COMMERCIAL.TENDON.WORKBOOK.1 (GitHub commit `84b197864dc41297f5c7c776d908395da902e857`).
+Project JSON schema remains `0.5.17-commercial-ui32c-compact-reversible-sdl-schedule`.
+
+## 5.1 Import / Data Hub — CSiBridge export guide
+
+A visible guide above the existing three-file uploader describes the CSiBridge source path, exact table, unit and stage requirements. The FEA parser, existing validation gates, project schema, load combinations and calculations are unchanged.
+
+- Run the required analysis and set units **kN, m, C**.
+- **File / Orb → Export → Excel → ANALYSIS RESULTS → Table: Bridge Object Forces** (expand results branches until the named table is visible). Alternatively use **Home → Display → Show Tables** and the table export option.
+- Use **Select Load Cases...** separately for each export: approved ULS combinations; one real transfer/release single-state case/combination; approved final-service SLS combinations. Project case names are not hard-coded.
+- Use **Modify/Show Options...** to retain both Max/Min of multi-valued ULS and SLS responses and original single-state rows. Transfer must contain exactly one OutputCase and one simultaneous row per SectCutNum, with StepType absent/blank; do not convert an envelope into a single-state result.
+- Export one active BridgeObj with the identical full SectCutNum/Distance/LocType mapping in all three workbooks. Keep Before/After rows as exported.
+- Keep sheet name `Bridge Object Forces`, full headers and units. Save each as .xlsx (Excel Save As if the legacy CSI export is .xls). Optional Program Control may remain.
+- The app imports and validates results only; it does not generate/approve load combination factors or connect the source package to Sections 6–9 in this release.
+
+CSI references: [Export Excel](https://docs.csiamerica.com/help-files/csibridge/Orb/Export/Export_Excel.htm) and [Choose Tables](https://docs.csiamerica.com/help-files/csibridge/Orb/Settings/Database_Tables/Choose_Tables_For_Form.htm).
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.TENDON.WORKBOOK.1
 
 Based on COMMERCIAL.UI.3.2C (commit `ce94b1227292d13e646a3d73b5b1d0fb163fb95c`).

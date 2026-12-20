@@ -1400,3 +1400,33 @@ def test_ui32b_trace_verification_actions_are_prominent_and_explicit():
 def test_ui32a_coordinate_csv_uses_stable_float_format():
     src = _src()
     assert 'float_format="%.4f"' in src
+
+
+def test_fea_guide_documents_exact_export_contract_above_uploads():
+    src = _src()
+    guide = src.split("def _render_fea_csibridge_source_guide()", 1)[1].split("def _render_fea_import_hub()", 1)[0]
+    hub = src.split("def _render_fea_import_hub()", 1)[1].split("def _render_fea_source_qa()", 1)[0]
+    for phrase in (
+        "File / Orb → Export → Excel",
+        "ANALYSIS RESULTS",
+        "Table: Bridge Object Forces",
+        "Select Load Cases...",
+        "Modify/Show Options...",
+        "Units: kN, m, C",
+        "ULS.xlsx",
+        "Transfer.xlsx",
+        "Final_Service_SLS.xlsx",
+        "StepType blank",
+        "No Max/Min envelope or multi-step rows",
+        "SectCutNum, Distance, LocType",
+        "original worksheet name 'Bridge Object Forces'",
+        "Save As .xlsx without editing cells",
+        "case names depend on the FEA model",
+        "does not generate or verify their factors",
+    ):
+        assert phrase in guide
+    assert hub.index("_render_fea_csibridge_source_guide()") < hub.index("st.file_uploader(")
+    assert 'type=["xlsx"], key=f"fea_{stage}_workbook_upload"' in hub
+    assert "_sync_fea_stage_upload(uploaded, stage)" in hub
+    assert "Sections 6–9 are not yet connected" in hub
+    assert "COMMERCIAL.FEA.GUIDE.1" in src
