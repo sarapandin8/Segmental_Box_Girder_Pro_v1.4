@@ -13,7 +13,7 @@ import numpy as np
 
 MPA_PER_KSI = 6.894757293168
 COMPONENTS = ("friction", "anchorage", "elastic", "creep", "shrinkage", "relaxation")
-REVISION = "segmental-incremental-1"
+REVISION = "segmental-incremental-1-linked-1"
 
 
 def schedule_rows(model, saved=None):
@@ -157,6 +157,24 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     compatibility for free-sliding unbonded steel; no locked-deviator model,
     staged supports, or nonlinear sectional analysis.
     """
+    if cfg.get("input_policy"):
+        from core.segmental_inputs import linked_inputs, POLICY
+        if cfg["input_policy"] != POLICY:
+            raise ValueError("Unsupported linked input policy; recalculate.")
+        current = linked_inputs(project)
+        if cfg.get("source_trace") != current:
+            raise ValueError("Linked source inputs changed; refresh Section 4.6.")
+        for field in ("jack_age_days","final_age_days","self_weight_kn_m","vs_in","relaxation_70_pct","relaxation_80_pct"):
+            if not math.isclose(float(cfg[field]),float(current[field]),rel_tol=1e-12,abs_tol=1e-12):
+                raise ValueError(f"Linked field {field} does not match source.")
+        if not (cfg.get("advanced_override") and cfg.get("use_custom_sdl")) and cfg["sdl_kn_m"] != current["sdl_kn_m"]:
+            raise ValueError("SDL must match the adopted source.")
+        if not (cfg.get("advanced_override") and cfg.get("use_measured_eci")) and cfg["eci_mpa"] != current["modulus"]["value_mpa"]:
+            raise ValueError("Eci must match the linked code estimate.")
+        if cfg.get("advanced_override") and not str(cfg.get("override_note","")).strip():
+            raise ValueError("Document advanced overrides.")
+        if not cfg.get("advanced_override") and (cfg.get("creep_multiplier"),cfg.get("shrink_multiplier"),cfg.get("deviator_allowance_rad")) != (1.,1.,.04):
+            raise ValueError("Undocumented coefficient overrides.")
     rows, errors=validate_schedule(model,schedule)
     L, span_errors=source_span(project,model); errors+=span_errors
     if errors: raise ValueError(" ".join(errors))
@@ -281,4 +299,16 @@ def input_fingerprint(project,model,schedule,cfg):
              "loss_inputs":{k:project["prestress"].get(k) for k in ("mu_external","wobble_external_per_m","anchor_set_mm","RH_percent")},
              "model":model.get("model_fingerprint"),"schedule":schedule,"config":cfg,
              "fea_sources":{k:v.get("sha256") for k,v in project.get("fea_results",{}).get("stage_imports",{}).items()}}
+    # Live source fields must invalidate a formerly saved result even when its
+    # previously resolved config remains unchanged (including the other pages).
+    if cfg.get("input_policy"):
+        p = project.get("prestress", {})
+        sec = project.get("section", {})
+        lc = project.get("load_components", {})
+        payload["linked_sources"] = {
+            "construction_and_drying": {k:p.get(k) for k in ("segment_age_at_transport_days","span_assembly_duration_days","tf_days","crsh_construction_method","crsh_time_step_age_source","crsh_drying_perimeter_basis","u_outer_m","u_inner_m")},
+            "coordinate_rows": sec.get("coordinate_rows"),
+            "track": project.get("bridge_model",{}).get("number_of_tracks"),
+            "sdl": {k:lc.get(k) for k in ("design_sdl_single_kn_m","design_sdl_double_kn_m","sdl_components")},
+        }
     return hashlib.sha256(json.dumps(payload,sort_keys=True,default=str).encode()).hexdigest()

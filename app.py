@@ -115,6 +115,7 @@ from core.fea_results import (
 from core.fea_audit import component_source_audit, source_audit_findings, reference_preview_allowed
 from core.project_io import ProjectJsonLoadError, load_project_json_bytes, project_json_fingerprint, project_load_summary, section_persistence_summary, serialize_project_json_bytes
 from core.section_geometry import calculate_section_properties, classify_point_in_section_void, default_coordinate_template, estimate_thin_walled_closed_box_j, normalize_coordinate_rows, read_coordinate_table
+from core.segmental_inputs import linked_inputs, drying_geometry, POLICY as LINKED_LOSS_POLICY
 from core.segmental_loss import schedule_rows, validate_schedule, source_span, solve as solve_segmental_loss, input_fingerprint as segmental_loss_fingerprint
 from core.tendon_adoption import (
     adopt_tendon_model,
@@ -1453,6 +1454,15 @@ def update_crsh_derived_parameters() -> dict[str, Any]:
     u_outer_m = float(p.get("u_outer_m", 0.0) or 0.0)
     u_inner_m = float(p.get("u_inner_m", 0.0) or 0.0)
     include_inner = basis == "Outer + inner void perimeter"
+    geometry_source = "Saved report / entered perimeter (review)"
+    try:
+        drying = drying_geometry(D)
+        u_outer_m, u_inner_m = drying["outer_m"], drying["inner_m"]
+        geometry_source = drying["source"]
+    except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError) as exc:
+        # Preserve legacy diagnostic preview; linked 4.6 computation blocks
+        # inconsistent polygons rather than silently using this fallback.
+        geometry_source = f"REVIEW — saved perimeter preview only: {exc}"
     u_total_m = u_outer_m + (u_inner_m if include_inner else 0.0)
 
     if Ac_m2 > 0.0 and u_total_m > 0.0:
@@ -1485,7 +1495,7 @@ def update_crsh_derived_parameters() -> dict[str, Any]:
         "h0_m": h0_m,
         "h0_in": h0_in,
         "time_interval_days": float(p.get("tf_days", 0.0) or 0.0) - float(p.get("ti_days", 0.0) or 0.0),
-        "geometry_source": "Section Properties Ac with report/section drying perimeters",
+        "geometry_source": geometry_source,
     }
 
 def prestress_inputs() -> dict[str, Any]:
@@ -2357,6 +2367,7 @@ def page_criteria_loads(sub: str) -> None:
             c1, c2, c3, c4 = st.columns(4)
             with c1:
                 editable_value(["materials", "fc_mpa"], "f′c (MPa)", 1.0)
+                editable_value(["materials", "fci_mpa"], "f′ci at stressing (MPa)", 1.0)
             with c2:
                 editable_value(["materials", "gamma_c_kn_m3"], "γc (kN/m³)", 0.1)
             with c3:
@@ -2395,6 +2406,12 @@ def page_criteria_loads(sub: str) -> None:
             with c4:
                 editable_value(["materials", "Ep_mpa"], "Ep (MPa)", 1000.0)
                 editable_value(["materials", "fpi_mpa"], "fpi (MPa)", 5.0)
+            with st.expander("Steel relaxation data — Section 4.6 source", expanded=False):
+                st.caption("Use supplier test values at 1000 h and the applicable test stresses. Defaults are legacy/reference values, not certified data or a complete relaxation law.")
+                a,b = st.columns(2)
+                with a: editable_value(["materials", "relaxation_70_pct"], "1000 h relaxation at 70% fpu (%)", 0.1, "%.2f")
+                with b: editable_value(["materials", "relaxation_80_pct"], "1000 h relaxation at 80% fpu (%)", 0.1, "%.2f")
+                D["materials"]["relaxation_data_reference"] = st.text_input("Supplier test / data reference (blank = preliminary)", value=D["materials"].get("relaxation_data_reference", ""), key=f"steel_relax_ref_{_project_widget_epoch()}")
             # Recalculate after widget changes, not from stale pre-widget values.
             md = material_derived()
             if area_basis["locked"] and not area_basis["ready"]:
@@ -3060,6 +3077,7 @@ def page_loads(sub: str) -> None:
             card("h0 notional size", f"{crsh['h0_m']:.4f} m", "h0 = 2Ac/u_total = 2(V/S)", "good")
 
         st.markdown("### Geometry-derived drying parameters")
+        st.caption(crsh["geometry_source"])
         show_engineering_table(pd.DataFrame([
             ["Concrete area Ac", crsh["Ac_m2"], "m²", "From Section Properties"],
             ["u_outer", crsh["u_outer_m"], "m", "External drying perimeter"],
@@ -10121,6 +10139,12 @@ def _show_segmental_result(result, *, detailed=True):
     with c3: card("Pj,TOTAL", f"{result['pj_kn']:,.1f} kN", "Imported jack force; no doubling", "info")
     with c4: card("Pe,TOTAL", f"{result['pe_kn']:,.1f} kN", "Σ Aps × fpe / 1000", "warn")
     if not detailed: return
+    adopted_cfg = D["prestress"].get("segmental_time_step_inputs", {})
+    if adopted_cfg.get("input_policy") == LINKED_LOSS_POLICY:
+        with st.expander("Calculation input trace — confirmed run"):
+            units = {"jack_age_days":"days","curing_age_days":"days","final_age_days":"days","eci_mpa":"MPa","self_weight_kn_m":"kN/m","sdl_kn_m":"kN/m","sdl_age_days":"days","vs_in":"in","creep_multiplier":"—","shrink_multiplier":"—","deviator_allowance_rad":"rad","relaxation_70_pct":"%","relaxation_80_pct":"%"}
+            show_engineering_table(pd.DataFrame([{"Input":k,"Used":adopted_cfg.get(k),"Unit":unit} for k,unit in units.items()]))
+            if adopted_cfg.get("advanced_override"): st.caption(adopted_cfg.get("override_note",""))
     st.caption(f"Imported extent {result['span_m']:.3f} m · {result['steps']} calculated time steps · average modeled transfer fcgp {result['fcgp_transfer_avg_mpa']:.2f} MPa (not BG40).")
     st.latex(r"f_{pe,i}=f_{pj,i}-\sum_j\Delta f_{p,i,j},\quad P_e=\sum_i A_{ps,i}f_{pe,i}/1000")
     st.latex(r"\mathrm{Loss}\%=100\left(1-\frac{\sum_i P_{e,i}}{\sum_i P_{j,i}}\right)")
@@ -10156,45 +10180,73 @@ def render_prestress_effective_prestress_source_map() -> None:
         st.warning("Confirm the actual tendon / strand schedule in Section 2.4 → Adopted Tendon Data before running the final-age model.")
         for problem in problems+span_problems: st.write(problem)
     st.caption("Supported: one simply supported prismatic span, representative concrete age, sequential one-end jacking in one campaign, self-weight released then, one subsequent uniform permanent load, elastic gross section and freely sliding external tendons. Other staging or deviator restraint requires a dedicated time-step analysis.")
-    ps=D["prestress"];m=D["materials"];sec=D["section"]
+    ps=D["prestress"];m=D["materials"]
     old=ps.get("segmental_time_step_inputs") or {}
-    crsh=update_crsh_derived_parameters()
-    age=float(ps.get("segment_age_at_transport_days",30))+float(ps.get("span_assembly_duration_days",0))
-    final=float(ps.get("tf_days",27000))
-    qsw=float(sec["Ac_m2"])*float(m["gamma_c_kn_m3"])
-    sdl_tot=sdl_totals(D["load_components"]["sdl_components"])
-    track=str(D.get("bridge_model",{}).get("number_of_tracks","Double Track"))
-    suggested_sdl=sdl_tot["single_total"] if "single" in track.lower() else sdl_tot["double_total"]
-    st.markdown("#### Construction and material inputs")
-    st.caption(f"Section 3.2 schedule: single track {sdl_tot['single_total']:.2f} kN/m; double track {sdl_tot['double_total']:.2f} kN/m. Confirm the actual sustained load and age; suggested inputs are not accepted as actual stage data.")
-    # All proposed values in one form; explicitly save only when user runs.
-    key=f"segmental_loss_run_{_project_widget_epoch()}_{model.get('model_fingerprint')}"
+    try:
+        linked=linked_inputs(D)
+    except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as exc:
+        st.error(f"Linked inputs require review: {exc}")
+        return
+    age=linked["jack_age_days"]
+    tf=linked["final_age_days"]
+    mod=linked["modulus"]
+    drying=linked["drying"]
+    st.markdown("#### Automatically linked inputs")
+    c1,c2,c3 = st.columns(3)
+    with c1: card("STRESSING AGE", f"{age:.1f} days", f"4.5 · {linked['transport_age']:g} + {linked['assembly_days']:g} days")
+    with c2: card("FINAL AGE", f"{tf:,.0f} days", f"3.8 · {tf/365.25:.1f} years")
+    with c3: card("RELEASED SELF-WEIGHT", f"{linked['self_weight_kn_m']:.2f} kN/m", "A_c × concrete unit weight")
+    c1,c2,c3 = st.columns(3)
+    with c1: card("Eci — CODE ESTIMATE", f"{mod['value_mpa']:,.0f} MPa" if mod["value_mpa"] else "REVIEW", mod["source"], "warn")
+    with c2: card("ADOPTED SDL", f"{linked['sdl_kn_m']:.2f} kN/m", f"3.2 · {linked['track']}")
+    with c3: card("EXPOSED V/S", f"{linked['vs_in']*25.4:.1f} mm", f"{linked['vs_in']:.3f} in · {drying['basis']}")
+    if mod["nominal_density"]:
+        st.warning("Materials unit weight for dead load is outside the AASHTO 5.4.2.4-1 range. The Eci estimate uses the nominal 0.145 kcf normal-weight assumption; confirm suitability or use measured Eci below. Dead load is unchanged.")
+    if not mod["value_mpa"]:
+        st.warning(mod["source"])
+    if abs(linked["sdl_kn_m"]-linked["sdl_schedule"])>.005:
+        st.warning(f"3.2 scheduled SDL = {linked['sdl_schedule']:.2f} kN/m; adopted FEA SDL = {linked['sdl_kn_m']:.2f} kN/m. This review defaults to the adopted value; confirm which load is sustained.")
+    st.caption(f"Drying perimeter: outer {drying['outer_m']:.3f} m; inner {drying['inner_m']:.3f} m; used {drying['total_m']:.3f} m. {drying['source']}. Change exposure in 3.8, not V/S.")
+    st.caption(f"Materials / PT sources: fci {m['fci_mpa']:.2f} MPa · RH {ps['RH_percent']:.1f}% · μ {ps['mu_external']:.3f} · K {ps['wobble_external_per_m']:.6f}/m · anchor set {ps['anchor_set_mm']:.2f} mm.")
+    st.markdown("#### Confirm actual construction dates")
+    st.caption("Only dates not available from other pages need entry. Suggested dates are trial values until verified. All ages are measured from concrete casting.")
+    source_key=segmental_loss_fingerprint(D,model,schedule,{"input_policy":LINKED_LOSS_POLICY,"source_trace":linked})[:16]
+    key=f"segmental_loss_run_linked_{_project_widget_epoch()}_{source_key}"
+    old_linked=old.get("input_policy")==LINKED_LOSS_POLICY
+    if old and not old_linked:
+        st.info("Prior manual loss inputs are retained in the saved project until recalculation; linked values now follow current source pages. Review any former overrides before recalculating.")
+        with st.expander("Previously saved manual inputs (reference only)"):
+            show_engineering_table(pd.DataFrame([{"Parameter":k,"Previous":str(v)} for k,v in old.items()]))
+    if not m.get("relaxation_data_reference"):
+        st.warning("Steel relaxation data in 1.2 has no supplier reference; these are preliminary values. The calculation remains an engineering-review estimate.")
     with st.form(key):
-        c1,c2,c3=st.columns(3)
+        c1,c2=st.columns(2)
         with c1:
-            tj=st.number_input("Representative age at jacking (days)",min_value=.1,value=float(old.get("jack_age_days",max(.1,age))),step=1.)
-            tc=st.number_input("End of curing / drying start age (days)",min_value=0.,value=float(old.get("curing_age_days",7)),step=1.)
-            tf=st.number_input("Final concrete age (days)",min_value=1.,value=float(old.get("final_age_days",final)),step=100.)
+            tc=st.number_input("End of curing / drying start age (days)",min_value=0.,value=float(old.get("curing_age_days",7)),step=1.,help="Actual curing end; 7 days is only a suggested trial value.")
         with c2:
-            eci=st.number_input("Concrete modulus at stressing Eci (MPa)",min_value=1.,value=float(old.get("eci_mpa",m["Ec_mpa"])),step=100.)
-            sw=st.number_input("Released self-weight (kN/m)",min_value=0.,value=float(old.get("self_weight_kn_m",qsw)),step=1.)
-            sdl=st.number_input("Sustained SDL (kN/m)",min_value=0.,value=float(old.get("sdl_kn_m",suggested_sdl)),step=1.)
-            sd=st.number_input("Age of SDL application (days)",min_value=.1,value=float(old.get("sdl_age_days",max(age,90))),step=1.)
-        with c3:
-            vs=st.number_input("Exposed V/S (in.)",min_value=.01,value=float(old.get("vs_in",crsh["V_over_S_in"])),step=.1)
-            cm=st.number_input("Creep calibration factor",min_value=.01,value=float(old.get("creep_multiplier",1)),step=.05)
-            sm=st.number_input("Shrinkage calibration factor",min_value=.01,value=float(old.get("shrink_multiplier",1)),step=.05)
-        st.caption(f"Existing inputs: fci {m['fci_mpa']:.2f} MPa · RH {ps['RH_percent']:.1f}% · μ {ps['mu_external']:.3f} · K {ps['wobble_external_per_m']:.6f}/m · anchor set {ps['anchor_set_mm']:.2f} mm. Edit material / CR&SH / friction / anchorage in their existing pages.")
-        st.markdown("#### External deviators and steel relaxation")
-        c1,c2,c3=st.columns(3)
-        with c1:
-            angle=st.number_input("Extra angle per deviator (rad)",min_value=0.,max_value=.3,value=float(old.get("deviator_allowance_rad",.04)),step=.005,format="%.3f")
-        with c2:
-            r70=st.number_input("1000 h relaxation at 70% fpu (%)",min_value=0.,value=float(old.get("relaxation_70_pct",m.get("relaxation_70_pct",2.5))),step=.1)
-        with c3:
-            r80=st.number_input("1000 h relaxation at 80% fpu (%)",min_value=0.,value=float(old.get("relaxation_80_pct",m.get("relaxation_80_pct",4.5))),step=.1)
-        st.caption("Article 5.9.3.2.2b: extra angle at physical deviators only; use zero only for precisely controlled geometry. Relaxation uses entered manufacturer reference at 1000 h with log-time extrapolation and evolving stress, an engineering model assumption (not the nonsegmental lump-sum equation). Confirm product data, calibration and application to final duration.")
-        acknowledged=st.checkbox("I reviewed the representative model scope, actual stage/load inputs, PT hardware and material/relaxation data",value=False)
+            sd=st.number_input("Age of SDL application (days)",min_value=.1,value=float(old.get("sdl_age_days",max(age,90))),step=1.,help="Actual age of the subsequent sustained load. 90 days is a trial value, not an AASHTO requirement.")
+        st.markdown("#### Material / deviator inputs (linked defaults)")
+        a,b,c=st.columns(3)
+        with a: st.markdown("**Extra angle per deviator**\n\n0.040 rad · AASHTO 5.9.3.2.2b")
+        with b: st.markdown(f"**1000 h relaxation at 70% fpu**\n\n{linked['relaxation_70_pct']:.2f}% · 1.2 Materials")
+        with c: st.markdown(f"**1000 h relaxation at 80% fpu**\n\n{linked['relaxation_80_pct']:.2f}% · 1.2 Materials")
+        st.caption("Relaxation uses an approximate time model with supplier reference data; these values are not a complete code-prescribed segmental relaxation law.")
+        with st.expander("Advanced engineering overrides — measured data / special loading", expanded=False):
+            st.caption("Use only with a documented basis. Default creep/shrinkage calibration = 1.0. Changes do not overwrite source pages.")
+            adv=st.checkbox("Enable documented overrides",value=bool(old_linked and old.get("advanced_override")))
+            c1,c2,c3=st.columns(3)
+            with c1:
+                measured=st.checkbox("Use measured Eci at stressing",value=bool(old_linked and old.get("use_measured_eci")))
+                measured_eci=st.number_input("Measured stage Eci (MPa)",min_value=1.,value=float(old.get("eci_mpa",mod["value_mpa"] or m["Ec_mpa"])),step=100.)
+            with c2:
+                custom_sdl=st.checkbox("Use reviewed sustained SDL subset",value=bool(old_linked and old.get("use_custom_sdl")))
+                override_sdl=st.number_input("Sustained SDL override (kN/m)",min_value=0.,value=float(old.get("sdl_kn_m",linked["sdl_kn_m"])),step=1.)
+            with c3:
+                angle=st.number_input("Extra angle per deviator override (rad)",min_value=0.,max_value=.3,value=float(old.get("deviator_allowance_rad",.04)) if old_linked else .04,step=.005,format="%.3f")
+                cm=st.number_input("Creep calibration factor",min_value=.01,max_value=10.,value=float(old.get("creep_multiplier",1)) if old_linked else 1.,step=.05)
+                sm=st.number_input("Shrinkage calibration factor",min_value=.01,max_value=10.,value=float(old.get("shrink_multiplier",1)) if old_linked else 1.,step=.05)
+            reason=st.text_input("Override basis / test or construction reference",value=str(old.get("override_note","")) if old_linked else "")
+        acknowledged=st.checkbox("I reviewed the representative model scope, actual stage/load inputs, PT hardware and material/relaxation data",value=False,key=f"{key}_ack")
         run=st.form_submit_button("Calculate final-age fpe and total losses")
     if run:
         ps.pop("segmental_time_step_result", None)
@@ -10202,8 +10254,23 @@ def render_prestress_effective_prestress_source_map() -> None:
             st.error("Review assumptions and confirm the inputs before calculating.")
         elif problems or span_problems:
             st.error("Resolve tendon/FEA source and schedule warnings first.")
+        elif adv and not reason.strip():
+            st.error("Document the engineering basis for advanced overrides.")
+        elif not mod["value_mpa"] and not (adv and measured):
+            st.error("A measured stage modulus is required outside the code estimate range.")
         else:
-            cfg=dict(jack_age_days=tj,curing_age_days=tc,final_age_days=tf,eci_mpa=eci,self_weight_kn_m=sw,sdl_kn_m=sdl,sdl_age_days=sd,vs_in=vs,creep_multiplier=cm,shrink_multiplier=sm,deviator_allowance_rad=angle,relaxation_70_pct=r70,relaxation_80_pct=r80)
+            cfg=dict(input_policy=LINKED_LOSS_POLICY, advanced_override=adv,
+                     use_measured_eci=bool(adv and measured), use_custom_sdl=bool(adv and custom_sdl),
+                     override_note=reason.strip() if adv else "",
+                     jack_age_days=age,curing_age_days=tc,final_age_days=tf,
+                     eci_mpa=measured_eci if adv and measured else mod["value_mpa"],
+                     self_weight_kn_m=linked["self_weight_kn_m"],
+                     sdl_kn_m=override_sdl if adv and custom_sdl else linked["sdl_kn_m"],
+                     sdl_age_days=sd,vs_in=linked["vs_in"],
+                     creep_multiplier=cm if adv else 1.,shrink_multiplier=sm if adv else 1.,
+                     deviator_allowance_rad=angle if adv else .04,
+                     relaxation_70_pct=linked["relaxation_70_pct"],relaxation_80_pct=linked["relaxation_80_pct"],
+                     source_trace=linked)
             try:
                 with st.spinner("Solving incremental stress history and checking time/space convergence..."):
                     coarse=solve_segmental_loss(D,model,schedule,cfg,cells=80,steps=100)
@@ -11784,7 +11851,7 @@ def page_report_qa(sub: str) -> None:
                         f"- fpe,avg = {current_loss['fpe_mpa']:.2f} MPa; total loss = {current_loss['loss_pct']:.2f}% of Pj"
                         if current_loss else "No current final-age prestress loss estimate. Complete Sections 2.4 and 4.6.")
         report_md = f"""
-# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.TIMESTEP.1 Summary
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.1 Summary
 
 ## Project
 - Bridge object: {D['project']['bridge_object']}
@@ -11858,7 +11925,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
-        st.caption("App release: COMMERCIAL.PSLOSS.TIMESTEP.1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
+        st.caption("App release: COMMERCIAL.PSLOSS.AUTOINPUT.1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

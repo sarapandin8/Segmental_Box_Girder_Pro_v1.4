@@ -1,3 +1,18 @@
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.1
+
+Section 4.6 now reads common values directly from their current project sources rather than storing independent editable copies. Main inputs are actual curing-end and sustained-load application ages (suggested 7/90 days remain unconfirmed until explicit review).
+
+- Stressing age = Section 4.5 transport age + assembly duration; final age from 3.8. No guessed alternative age when the construction source is incompatible.
+- Released self-weight = adopted gross concrete area × Materials unit weight, under the existing one-release event scope. Adopted SDL from 3.2 selected track is distinct from the summed schedule; both are shown if different. Full adopted SDL is a proposed sustained load, not an automatically verified stage load. Use a documented override if an actual sustained subset differs.
+- Eci estimate uses actual fci and AASHTO LRFD 2020 5.4.2.4-1 with K1=1, explicit unit conversions. If the DL unit weight lies outside the equation's range, the UI identifies the separate provisional 0.145 kcf normal-weight assumption (not an extrapolation); verify or provide measured stage Eci. Existing design Ec and unit weight are not automatically overwritten.
+- Exposed V/S comes from matching adopted polygon perimeter and 3.8 exposure basis; inconsistent geometry blocks 4.6. With no polygon, saved entered/report perimeters are labelled for review. Section 3.8 uses matching polygon values when available; legacy diagnostics cannot authorize 4.6 on mismatch.
+- 0.04 rad additional angle (5.9.3.2.2b) and unity calibration by default. Relaxation product data is linked from 1.2; saved 1000 h reference values are not validated supplier data or a full relaxation model. Enter certificate/reference once in Materials. Creep/shrinkage calibration, measured Eci, sustained SDL subset and job-specific angle overrides are in Advanced and require a documented basis.
+- Old manual result is stale by revision; changes to source geometry, materials, SDL, track, construction age and drying basis invalidate a saved linked result. Prior manual inputs remain visible in review until recalculation. All results remain representative engineering-review estimates, never approved CSiBridge handoff or downstream design.
+- Only this workflow is changed; no actual construction dates, supplier data or approved final loss are assumed by the application.
+- QA: 249 automated tests passed; Streamlit AppTest checked the supplied BG45 source, linked inputs, loss solver using hypothetical dates and reviewed trial materials, JSON restore, stale result after SDL change, and downstream guards. No private project files are redistributed.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.PSLOSS.TIMESTEP.1
 
 Tendon schedule and incremental final-age prestress loss review (AASHTO LRFD 2020).
