@@ -70,10 +70,21 @@ def source_span(project, model):
     for name, payload in project.get("fea_results", {}).get("stage_imports", {}).items():
         if not payload.get("valid"):
             continue
-        x0 = float(payload["summary"]["distance_min_m"])
-        x1 = float(payload["summary"]["distance_max_m"])
-        if abs(x0) > 1e-5 or abs(x1-length) > 1e-5 or payload.get("bridge_objects") != [model.get("active_bridge_object")]:
-            errors.append(f"{name}: CSI cut origin/span/object does not match adopted tendon profile.")
+        obj = model.get("active_bridge_object")
+        try:
+            x0 = float(payload["summary"]["distance_min_m"])
+            x1 = float(payload["summary"]["distance_max_m"])
+            if not (math.isfinite(x0) and math.isfinite(x1)):
+                raise ValueError("nonfinite station")
+        except (ValueError, TypeError, KeyError, OverflowError):
+            errors.append(f"{name}: missing/invalid CSI cut origin/span; review Section 5.1 and re-import the correct workbook.")
+            continue
+        objects = payload.get("bridge_objects") or []
+        if abs(x0) > 1e-5 or abs(x1-length) > 1e-5 or objects != [obj]:
+            actual = ", ".join(map(str, objects)) or "(missing)"
+            errors.append(f"{name}: CSI cut origin/span/object does not match adopted tendon profile. "
+                          f"FEA: {actual}, {x0:.6f}–{x1:.6f} m; tendon: {obj}, 0–{length:.6f} m. "
+                          "Review Section 5.1 and the adopted Section 2.4 profile; do not stretch stations.")
     return length, errors
 
 

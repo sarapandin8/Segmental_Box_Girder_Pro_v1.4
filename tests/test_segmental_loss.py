@@ -74,3 +74,24 @@ def test_mixed_tendon_areas_and_forces_are_force_weighted():
     assert r["pj_kn"]==6197
     assert r["pe_kn"]==pytest.approx(sum(t["Pe (kN)"] for t in r["tendons"]))
     assert r["loss_pct"]==pytest.approx(100*(1-r["pe_kn"]/6197))
+
+
+def test_source_span_diagnostics_identify_stage_object_and_extent():
+    p,m,s,c=fixture()
+    u=p["fea_results"]["stage_imports"]["uls"]
+    u["summary"]["distance_max_m"]=11
+    u["bridge_objects"]=["S2"]
+    _, errors=source_span(p,m)
+    assert len(errors)==1
+    assert "uls" in errors[0] and "S2" in errors[0] and "S1" in errors[0]
+    assert "11.000000" in errors[0] and "10.000000" in errors[0]
+    assert "Section 5.1" in errors[0]
+    u["summary"].pop("distance_max_m")
+    assert "missing/invalid" in source_span(p,m)[1][0]
+
+
+def test_final_service_fea_not_prerequisite_for_losses():
+    p,m,s,c=fixture()
+    p["fea_results"]["stage_imports"]={}
+    assert source_span(p,m)==(10,[])
+    assert solve(p,m,s,c,cells=40,steps=50)["review_only"]

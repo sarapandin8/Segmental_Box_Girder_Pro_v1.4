@@ -7239,7 +7239,7 @@ def _render_tendon_workbook_import() -> None:
             st.rerun()
 
 
-def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
+def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2_4", inline_recovery: bool = False) -> None:
     """Confirmed physical strand schedule is separate from immutable CSI import."""
     if not adopted_tendon_area_basis(D)["ready"] or not model:
         st.warning("Adopt a matching CSI tendon workbook before entering physical tendon sizes.")
@@ -7250,27 +7250,29 @@ def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
     length, errors = source_span(D, model)
     st.markdown("#### Actual tendon / strand schedule")
     st.caption(f"Nominal span = {D['project']['span_m']:.3f} m · imported calculation extent = {length:.3f} m. CSI Aps and Pj remain read-only.")
-    for e in errors:
-        st.error(e)
+    if not inline_recovery:
+        for e in errors:
+            st.error(e)
     st.caption("Suggested counts assume T15.2 / 140 mm². Enter the actual strand diameter, manufacturer nominal area, number of strands and jacking order for every tendon. Aps = Count × Strand area.")
     fp = model.get("model_fingerprint")
     mode = st.radio("Strand size entry", ["Common size for all tendons", "Individual tendon sizes"],
                     index=0 if len({(r["Count"],r["Diameter (mm)"],r["Strand area (mm²)"]) for r in rows})==1 else 1,
-                    horizontal=True, key=f"strand_size_mode_{_project_widget_epoch()}_{fp}")
-    with st.form(f"actual_tendon_schedule_{_project_widget_epoch()}_{fp}"):
+                    horizontal=True, key=f"strand_size_mode_{_project_widget_epoch()}_{fp}_{namespace}")
+    form_key=f"actual_tendon_schedule_{_project_widget_epoch()}_{fp}_{namespace}"
+    with st.form(form_key):
         common = mode == "Common size for all tendons"
         if common:
             a,b,c=st.columns(3)
-            with a: n=st.number_input("Strands per tendon",min_value=1,value=max(1,int(rows[0]["Count"])),step=1)
-            with b: dia=st.number_input("Strand diameter (mm)",min_value=.1,value=float(rows[0]["Diameter (mm)"]),step=.1)
-            with c: area=st.number_input("Nominal area per strand (mm²)",min_value=.01,value=float(rows[0]["Strand area (mm²)"]),step=.1)
+            with a: n=st.number_input("Strands per tendon",min_value=1,value=max(1,int(rows[0]["Count"])),step=1,key=f"{form_key}_count")
+            with b: dia=st.number_input("Strand diameter (mm)",min_value=.1,value=float(rows[0]["Diameter (mm)"]),step=.1,key=f"{form_key}_diameter")
+            with c: area=st.number_input("Nominal area per strand (mm²)",min_value=.01,value=float(rows[0]["Strand area (mm²)"]),step=.1,key=f"{form_key}_area")
         labels=["Tendon","Strands","Diameter (mm)","Area/strand (mm²)","CSI Aps (mm²)","Jack order"]
         for col,label in zip(st.columns([1.2,1,1,1.2,1.2,1]),labels): col.markdown(f"**{label}**")
         edited=[]
         for i,r in enumerate(rows):
             a,b,c,d,e,f=st.columns([1.2,1,1,1.2,1.2,1])
             a.write(r["Tendon"])
-            suffix=f"{_project_widget_epoch()}_{fp}_{i}_{mode}"
+            suffix=f"{_project_widget_epoch()}_{fp}_{i}_{mode}_{namespace}"
             if common:
                 b.write(n);c.write(dia);d.write(area)
                 nr,dr,ar=n,dia,area
@@ -7282,17 +7284,28 @@ def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
             with f: order=st.number_input("Jack order",min_value=1,max_value=len(rows),value=int(r["Sequence"]),step=1,label_visibility="collapsed",key=f"j_{suffix}")
             edited.append({**r,"Count":int(nr),"Diameter (mm)":float(dr),"Strand area (mm²)":float(ar),"Sequence":int(order)})
         confirmed = st.checkbox("I confirm these are the actual tendon sizes and stressing sequence",
-                                value=bool(saved.get("confirmed") and saved.get("source_fingerprint")==fp))
+                                value=bool(saved.get("confirmed") and saved.get("source_fingerprint")==fp),
+                                key=f"{form_key}_confirmed")
         submit = st.form_submit_button("Save / validate tendon schedule")
     if submit:
-        tl["actual_strand_schedule"] = {"source_fingerprint":fp,"rows":edited,"confirmed":confirmed}
-        saved = tl["actual_strand_schedule"]
+        candidate = {"source_fingerprint":fp,"rows":edited,"confirmed":confirmed}
+        _, candidate_problems = validate_schedule(model,candidate)
+        if candidate_problems:
+            st.error("Schedule not saved. Correct the following entries and confirm the actual data. Any previously validated schedule is unchanged.")
+            for issue in candidate_problems:
+                st.write(issue)
+            return
+        tl["actual_strand_schedule"] = candidate
+        saved = candidate
     checked, problems = validate_schedule(model, saved)
     if problems:
         st.warning("Tendon size schedule: REVIEW REQUIRED")
-        if _trace_toggle("Show schedule validation details"):
+        if inline_recovery or _trace_toggle("Show schedule validation details"):
             for issue in problems: st.write(issue)
     else:
+        if inline_recovery and submit:
+            # Close the recovery form and re-evaluate all gates using saved data.
+            st.rerun()
         st.success(f"Actual schedule confirmed · {len(checked)} tendons · Aps,total = {sum(r['CSI Aps (mm²)'] for r in checked):,.0f} mm²")
     st.caption("A changed tendon workbook invalidates the physical schedule. A mismatch requires correction of actual inputs or the CSI model; no source area is silently overwritten.")
 
@@ -10167,18 +10180,40 @@ def render_prestress_effective_prestress_source_map() -> None:
                     "Incremental stress history and strain compatibility, using adopted external tendon profiles and explicit construction inputs.")
     model = D.get("tendon_layout", {}).get("adopted_model") or {}
     schedule = D.get("tendon_layout", {}).get("actual_strand_schedule") or {}
-    if not adopted_tendon_area_basis(D)["ready"]:
-        st.warning("Import and adopt the matching Section 2.4 tendon layout before calculating losses.")
+    area_basis = adopted_tendon_area_basis(D)
+    if not area_basis["ready"]:
+        st.error(f"Tendon source: {area_basis['note']} Import and adopt the matching Section 2.4 tendon layout before calculating losses.")
+        return
+    working = D.get("tendon_layout", {}).get("model") or {}
+    if not working.get("valid") or tendon_model_fingerprint(working) != tendon_model_fingerprint(model):
+        st.error("Working tendon layout differs from the adopted source. Review and adopt the correct model in Section 2.4 → Adopted Tendon Data.")
         return
     try:
-        _, problems = validate_schedule(model,schedule)
+        rows, problems = validate_schedule(model,schedule)
         length, span_problems = source_span(D,model)
     except (ValueError,TypeError,KeyError) as exc:
-        st.error(str(exc));return
+        st.error(f"Tendon source / schedule: {exc}");return
     st.markdown(f"**Nominal span:** {D['project']['span_m']:.3f} m  |  **Imported calculation extent:** {length:.3f} m")
+    st.markdown("#### Calculation readiness")
+    a,b,c=st.columns(3)
+    with a: card("TENDON LAYOUT", "MATCHED", f"{escape(str(model.get('active_bridge_object')))} · {len(rows)} tendons", "pass")
+    with b: card("STRAND / JACK SCHEDULE", "REVIEW REQUIRED" if problems else "CONFIRMED",
+                 "Confirm actual sizes and order once" if problems else "Saved with the project",
+                 "warn" if problems else "pass")
+    valid_fea = sum(bool(p.get("valid")) for p in D.get("fea_results",{}).get("stage_imports",{}).values())
+    with c: card("FEA SOURCE CHECK", "REVIEW REQUIRED" if span_problems else ("MATCHED" if valid_fea else "NOT REQUIRED YET"),
+                 "Review source extents" if span_problems else "Loss calculation does not require final SLS results",
+                 "warn" if span_problems else "info")
+    if span_problems:
+        st.error("FEA / tendon extent mismatch — fix the source in Section 5.1 / 2.4 before calculating.")
+        for problem in span_problems: st.write(problem)
+    if problems:
+        st.warning("Your tendon layout is already imported. The actual strand schedule must be saved and confirmed separately. You can do this here without re-importing the workbook.")
+        with st.expander("Confirm / correct actual tendon sizes and stressing sequence", expanded=True):
+            _render_actual_tendon_schedule(model, namespace="4_6", inline_recovery=True)
     if problems or span_problems:
-        st.warning("Confirm the actual tendon / strand schedule in Section 2.4 → Adopted Tendon Data before running the final-age model.")
-        for problem in problems+span_problems: st.write(problem)
+        st.info("Calculation is paused until the readiness checks above are resolved. No loss result has been generated.")
+        return
     st.caption("Supported: one simply supported prismatic span, representative concrete age, sequential one-end jacking in one campaign, self-weight released then, one subsequent uniform permanent load, elastic gross section and freely sliding external tendons. Other staging or deviator restraint requires a dedicated time-step analysis.")
     ps=D["prestress"];m=D["materials"]
     old=ps.get("segmental_time_step_inputs") or {}
@@ -10252,8 +10287,6 @@ def render_prestress_effective_prestress_source_map() -> None:
         ps.pop("segmental_time_step_result", None)
         if not acknowledged:
             st.error("Review assumptions and confirm the inputs before calculating.")
-        elif problems or span_problems:
-            st.error("Resolve tendon/FEA source and schedule warnings first.")
         elif adv and not reason.strip():
             st.error("Document the engineering basis for advanced overrides.")
         elif not mod["value_mpa"] and not (adv and measured):
@@ -11851,7 +11884,7 @@ def page_report_qa(sub: str) -> None:
                         f"- fpe,avg = {current_loss['fpe_mpa']:.2f} MPa; total loss = {current_loss['loss_pct']:.2f}% of Pj"
                         if current_loss else "No current final-age prestress loss estimate. Complete Sections 2.4 and 4.6.")
         report_md = f"""
-# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.1 Summary
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.HF1 Summary
 
 ## Project
 - Bridge object: {D['project']['bridge_object']}
@@ -11925,7 +11958,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
-        st.caption("App release: COMMERCIAL.PSLOSS.AUTOINPUT.1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
+        st.caption("App release: COMMERCIAL.PSLOSS.AUTOINPUT.HF1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

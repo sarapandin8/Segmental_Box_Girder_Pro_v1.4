@@ -1,3 +1,13 @@
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.HF1
+
+Hotfix for the generic 4.6 Calculate blocker reported after loading a previously saved project. The existing BG45 source-review JSON contains the adopted layout and matching FEA cuts but not a confirmed physical strand/jacking schedule.
+- Calculation readiness now separates adopted/working tendon match, actual strand/jacking schedule, and FEA source extent checks. If the schedule is missing or invalid, confirm/correct it directly in 4.6, with the same editor and validation as 2.4. A correct saved schedule is reused without re-entry. Incorrect or unconfirmed submissions do not overwrite an existing validated schedule.
+- FEA mismatch diagnostics identify stage, actual/expected object and station limits. The calculation remains blocked for mismatching supplied FEA data; new SLS results are not a prerequisite for loss calculation when no FEA has been imported. No stations are stretched or modified. Imported Aps, Pj, and source snapshots are unchanged.
+- Calculation form is not offered until prerequisite checks pass. Numerical solver, linked input policy, source fingerprint, and engineering-review-only result policy are unchanged.
+- QA: 251 automated tests passed. Streamlit AppTest with the original BG45 source-review JSON reproduced the missing schedule, rejected unconfirmed and wrong-area submissions, corrected the schedule in place, calculated using trial construction/material inputs, restored JSON and blocked source changes/mismatched FEA. No private project data or cache in release.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.1
 
 Section 4.6 now reads common values directly from their current project sources rather than storing independent editable copies. Main inputs are actual curing-end and sustained-load application ages (suggested 7/90 days remain unconfirmed until explicit review).
