@@ -13,7 +13,7 @@ import numpy as np
 
 MPA_PER_KSI = 6.894757293168
 COMPONENTS = ("friction", "anchorage", "elastic", "creep", "shrinkage", "relaxation")
-REVISION = "segmental-incremental-1-linked-1"
+REVISION = "segmental-incremental-1-linked-2-grouped"
 
 
 def schedule_rows(model, saved=None):
@@ -56,9 +56,30 @@ def validate_schedule(model, schedule):
                 errs.append(f"{r['Tendon']}: missing imported jacking force.")
         except (ValueError, TypeError, OverflowError):
             errs.append(f"{r['Tendon']}: invalid strand size/count or sequence.")
-    if sorted(seq) != list(range(1,len(rows)+1)):
-        errs.append("Sequence must contain each integer 1 through tendon count exactly once.")
+    # An equal stage number means simultaneous stressing under maintained jack
+    # targets; distinct stages must be contiguous. Existing unique orders work.
+    if sorted(set(seq)) != list(range(1,len(set(seq))+1)):
+        errs.append("Jack stages must start at 1 and be consecutive without gaps. Repeat a stage number for tendons stressed simultaneously.")
     return rows, errs
+
+
+def suggest_lr_stages(rows):
+    """Offer L/R paired stages only for unambiguous complete name pairs.
+    The user must still confirm their actual construction order.
+    """
+    groups = {}
+    for row in rows:
+        name = str(row["Tendon"])
+        base, sep, side = name.rpartition("-")
+        if not (sep and base and side.upper() in ("L","R")):
+            return {}
+        sides = groups.setdefault(base, {})
+        if side.upper() in sides:
+            return {}
+        sides[side.upper()] = name
+    if not groups or any(set(sides) != {"L","R"} for sides in groups.values()):
+        return {}
+    return {name: stage for stage,sides in enumerate(groups.values(),1) for name in sides.values()}
 
 
 def source_span(project, model):
@@ -163,8 +184,10 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     """Return unapproved final-age estimate and force/stress reconciliation.
 
     Single representative concrete age, prismatic uncracked section, all
-    tendons jacked sequentially at one campaign age, self weight released
-    following jacking, one subsequent uniform permanent-load event. Spatial
+    tendons jacked in ordered simultaneous groups at one campaign age,
+    group jack targets maintained through joint lock-off; independent
+    anchorage set, self weight released following jacking, one subsequent
+    uniform permanent-load event. Spatial
     compatibility for free-sliding unbonded steel; no locked-deviator model,
     staged supports, or nonlinear sectional analysis.
     """
@@ -214,8 +237,10 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     r70=_finite(cfg["relaxation_70_pct"],"1000h relaxation at 70%",0,30)/100
     r80=_finite(cfg["relaxation_80_pct"],"1000h relaxation at 80%",0,30)/100
     if r80<r70: raise ValueError("Relaxation at 80% must not be less than at 70%.")
-    ts=sorted(model["tendons"],key=lambda t:next(int(float(r["Sequence"])) for r in rows if r["Tendon"]==t["tendon"]))
-    by={r["Tendon"]:r for r in rows}; n=len(ts)
+    by={r["Tendon"]:r for r in rows}
+    ts=sorted(model["tendons"],key=lambda t:(int(float(by[t["tendon"]]["Sequence"])),t["tendon"]))
+    n=len(ts)
+    stage_ids=np.array([int(float(by[t["tendon"]]["Sequence"])) for t in ts])
     aps=np.array([by[t["tendon"]]["CSI Aps (mm²)"] for t in ts])
     pj=np.array([by[t["tendon"]]["CSI Pj (kN)"] for t in ts])
     fj=pj*1000/aps
@@ -240,12 +265,28 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     def dead(q): return -q*x*(L-x)/2/1000*ecc/I
     stress=np.zeros_like(fa); losses={c:np.zeros(n) for c in COMPONENTS}
     losses["friction"]=fj-avg(f); losses["anchorage"]=avg(f-fa)
-    for j in range(n):
-        increment=np.zeros_like(stress);increment[j]=fa[j]
-        if j:
-            d=np.linalg.solve(np.eye(j)+Ep*H[:j,:j],-Ep*avgstrain(field(increment))[:j]/Eci)
-            stress[:j]+=d[:,None];losses["elastic"][:j]-=d
-        stress[j]=fa[j]
+    stage_trace=[]
+    # Apply the entire target profile of each simultaneous group together.
+    # Only previously locked tendons participate in the compatibility solve.
+    # Members of the active group are held at their target during jacking;
+    # they lock together after independent anchorage draw-in. No artificial
+    # L-before-R loss is assigned within an ideal simultaneous group.
+    for stage in np.unique(stage_ids):
+        active=np.flatnonzero(stage_ids==stage)
+        previous=np.flatnonzero(stage_ids<stage)
+        increment=np.zeros_like(stress);increment[active]=fa[active]
+        if len(previous):
+            d=np.linalg.solve(np.eye(len(previous))+Ep*H[np.ix_(previous,previous)],
+                              -Ep*avgstrain(field(increment))[previous]/Eci)
+            stress[previous]+=d[:,None];losses["elastic"][previous]-=d
+        stress[active]=fa[active]
+        stage_trace.append({"Stage":int(stage),"Tendons":", ".join(ts[i]["tendon"] for i in active),
+                            "Count":len(active),"Pj group (kN)":float(pj[active].sum()),
+                            "Previously locked":len(previous),
+                            "Locked force after stage (kN)":float(np.dot(aps,avg(stress))/1000)})
+    jacking_es=losses["elastic"].copy()
+    if np.min(stress)<=0 or not np.isfinite(stress).all():
+        raise ValueError("Tendon slack/nonfinite stress after grouped jacking: model outside scope.")
     matrix=np.eye(n)+Ep*H
     # self weight engagement at release, subsequent SDL at entered age.
     d=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsw))/Eci)
@@ -291,13 +332,16 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     if not np.allclose(fj-mean,sum(losses.values()),atol=1e-6): raise ValueError("Stress-loss reconciliation failed.")
     output=[]
     for i,t in enumerate(ts):
-        output.append({"Tendon":t["tendon"],"Aps (mm²)":float(aps[i]),"Pj (kN)":float(pj[i]),
+        output.append({"Tendon":t["tendon"],"Jack stage":int(stage_ids[i]),"Aps (mm²)":float(aps[i]),"Pj (kN)":float(pj[i]),
+           "Jacking ES (MPa)":float(jacking_es[i]),
            "fpj (MPa)":float(fj[i]),**{c+" (MPa)":float(losses[c][i]) for c in COMPONENTS},
            "fpe avg (MPa)":float(mean[i]),"fpe min (MPa)":float(stress[i].min()),"Pe (kN)":float(pe[i]),
            "Final loss (%)":float(100*(1-pe[i]/pj[i]))})
     return {"revision":REVISION,"span_m":L,"pj_kn":total_pj,"pe_kn":total_pe,
             "fpe_mpa":float(np.dot(aps,mean)/aps.sum()),"loss_pct":100*(1-total_pe/total_pj),
             "fpj_mpa":float(total_pj*1000/aps.sum()),"tendons":output,"history":trace,
+            "jacking_stages":stage_trace,
+            "jacking_es_avg_mpa":float(np.dot(aps,jacking_es)/aps.sum()),
             "components":{c:float(np.dot(aps,v)/aps.sum()) for c,v in losses.items()},
             "review_only":True,"steps":len(trace)-1,
             "fcgp_transfer_avg_mpa":float(np.dot(aps,avg(history[0][1]))/aps.sum())}

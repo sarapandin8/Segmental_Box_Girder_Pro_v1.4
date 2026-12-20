@@ -95,3 +95,79 @@ def test_final_service_fea_not_prerequisite_for_losses():
     p["fea_results"]["stage_imports"]={}
     assert source_span(p,m)==(10,[])
     assert solve(p,m,s,c,cells=40,steps=50)["review_only"]
+
+
+def paired_fixture():
+    p,m,s,c=fixture()
+    orig=m["tendons"][0]
+    m["tendons"]=[]
+    for group in (1,2):
+        for side,offset in (("L",-1.),("R",1.)):
+            t=copy.deepcopy(orig)
+            t["tendon"]=f"T{group}-{side}"
+            for r in t["horizontal_profile"]:
+                r["horiz_off_m"]=offset
+            m["tendons"].append(t)
+    s["rows"]=schedule_rows(m)
+    for i,r in enumerate(s["rows"]):
+        r["Sequence"]=1+i//2
+    return p,m,s,c
+
+
+def test_grouped_loss_symmetry_and_analytic_elastic_shortening():
+    p,m,s,c=paired_fixture()
+    assert not validate_schedule(m,s)[1]
+    r=solve(p,m,s,c,cells=40,steps=80)
+    assert [x["Count"] for x in r["jacking_stages"]]==[2,2]
+    assert [x["Previously locked"] for x in r["jacking_stages"]]==[0,2]
+    assert [x["Pj group (kN)"] for x in r["jacking_stages"]]==[8594,8594]
+    # Both group-1 tendons at concrete centroid elevation; opposite
+    # horizontal eccentricities cancel in a symmetric load/response.
+    # h = Ep*Aps/(Eci*Ac), two existing tendons respond together.
+    h=p["materials"]["Ep_mpa"]*3080/(c["eci_mpa"]*p["section"]["Ac_m2"]*1e6)
+    fj=4297*1000/3080
+    expected=2*h*fj/(1+2*h)
+    for t in r["tendons"][:2]:
+        assert t["Jacking ES (MPa)"]==pytest.approx(expected,abs=1e-9)
+    for t in r["tendons"][2:]:
+        assert t["Jacking ES (MPa)"]==pytest.approx(0,abs=1e-9)
+    assert r["tendons"][0]["fpe avg (MPa)"]==pytest.approx(r["tendons"][1]["fpe avg (MPa)"])
+    assert r["tendons"][2]["fpe avg (MPa)"]==pytest.approx(r["tendons"][3]["fpe avg (MPa)"])
+    assert r["pj_kn"]==4*4297
+    assert r["jacking_es_avg_mpa"]==pytest.approx(expected/2)
+    assert r["loss_pct"]==pytest.approx(100*(1-r["pe_kn"]/r["pj_kn"]))
+
+
+def test_pair_order_invariant_and_unique_sequential_backward_compatible():
+    p,m,s,c=paired_fixture()
+    r=solve(p,m,s,c,cells=40,steps=50)
+    m["tendons"].reverse();s["rows"].reverse()
+    reverse=solve(p,m,s,c,cells=40,steps=50)
+    assert reverse["pe_kn"]==pytest.approx(r["pe_kn"],abs=1e-9)
+    # Unique sequence IDs continue to produce one tendon per stage.
+    for i,row in enumerate(s["rows"],1):row["Sequence"]=i
+    sequential=solve(p,m,s,c,cells=40,steps=50)
+    assert all(x["Count"]==1 for x in sequential["jacking_stages"])
+    assert sequential["jacking_es_avg_mpa"]>r["jacking_es_avg_mpa"]
+
+
+def test_all_simultaneous_has_no_jacking_sequence_loss_but_other_losses_remain():
+    p,m,s,c=paired_fixture()
+    for row in s["rows"]:row["Sequence"]=1
+    p["prestress"]["anchor_set_mm"]=6
+    r=solve(p,m,s,c,cells=40,steps=50)
+    assert r["jacking_es_avg_mpa"]==pytest.approx(0)
+    assert r["components"]["anchorage"]>0
+    assert r["loss_pct"]>0
+
+
+def test_group_validation_and_pair_suggestion():
+    from core.segmental_loss import suggest_lr_stages
+    p,m,s,c=paired_fixture()
+    assert suggest_lr_stages(s["rows"])=={"T1-L":1,"T1-R":1,"T2-L":2,"T2-R":2}
+    assert suggest_lr_stages(s["rows"][:-1])=={}
+    for invalid in ([1,1,3,3],[2,2,3,3],[1,1,2,2.5],[0,0,1,1]):
+        for r,x in zip(s["rows"],invalid):r["Sequence"]=x
+        assert validate_schedule(m,s)[1]
+    for r,x in zip(s["rows"],[1,2,2,2]):r["Sequence"]=x
+    assert not validate_schedule(m,s)[1]

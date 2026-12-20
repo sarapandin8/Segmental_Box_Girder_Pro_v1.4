@@ -116,7 +116,7 @@ from core.fea_audit import component_source_audit, source_audit_findings, refere
 from core.project_io import ProjectJsonLoadError, load_project_json_bytes, project_json_fingerprint, project_load_summary, section_persistence_summary, serialize_project_json_bytes
 from core.section_geometry import calculate_section_properties, classify_point_in_section_void, default_coordinate_template, estimate_thin_walled_closed_box_j, normalize_coordinate_rows, read_coordinate_table
 from core.segmental_inputs import linked_inputs, drying_geometry, POLICY as LINKED_LOSS_POLICY
-from core.segmental_loss import schedule_rows, validate_schedule, source_span, solve as solve_segmental_loss, input_fingerprint as segmental_loss_fingerprint
+from core.segmental_loss import schedule_rows, validate_schedule, suggest_lr_stages, source_span, solve as solve_segmental_loss, input_fingerprint as segmental_loss_fingerprint
 from core.tendon_adoption import (
     adopt_tendon_model,
     adopted_tendon_area_basis,
@@ -7258,7 +7258,15 @@ def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2
     mode = st.radio("Strand size entry", ["Common size for all tendons", "Individual tendon sizes"],
                     index=0 if len({(r["Count"],r["Diameter (mm)"],r["Strand area (mm²)"]) for r in rows})==1 else 1,
                     horizontal=True, key=f"strand_size_mode_{_project_widget_epoch()}_{fp}_{namespace}")
-    form_key=f"actual_tendon_schedule_{_project_widget_epoch()}_{fp}_{namespace}"
+    proposal=suggest_lr_stages(rows)
+    stage_modes=["Current / manual stage numbers"]
+    if proposal:
+        stage_modes.append("Suggest simultaneous L/R pairs")
+    stage_mode=st.radio("Jacking stage setup",stage_modes,horizontal=True,
+                       key=f"jacking_stage_mode_{_project_widget_epoch()}_{fp}_{namespace}")
+    suggested=proposal if stage_mode=="Suggest simultaneous L/R pairs" else {}
+    st.caption("Jack stage: use the SAME number for tendons stressed and locked off together; use consecutive numbers for later stages. The L/R suggestion follows imported tendon order; verify actual site sequence.")
+    form_key=f"actual_tendon_schedule_{_project_widget_epoch()}_{fp}_{namespace}_{stage_modes.index(stage_mode)}"
     with st.form(form_key):
         common = mode == "Common size for all tendons"
         if common:
@@ -7266,13 +7274,13 @@ def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2
             with a: n=st.number_input("Strands per tendon",min_value=1,value=max(1,int(rows[0]["Count"])),step=1,key=f"{form_key}_count")
             with b: dia=st.number_input("Strand diameter (mm)",min_value=.1,value=float(rows[0]["Diameter (mm)"]),step=.1,key=f"{form_key}_diameter")
             with c: area=st.number_input("Nominal area per strand (mm²)",min_value=.01,value=float(rows[0]["Strand area (mm²)"]),step=.1,key=f"{form_key}_area")
-        labels=["Tendon","Strands","Diameter (mm)","Area/strand (mm²)","CSI Aps (mm²)","Jack order"]
+        labels=["Tendon","Strands","Diameter (mm)","Area/strand (mm²)","CSI Aps (mm²)","Jack stage"]
         for col,label in zip(st.columns([1.2,1,1,1.2,1.2,1]),labels): col.markdown(f"**{label}**")
         edited=[]
         for i,r in enumerate(rows):
             a,b,c,d,e,f=st.columns([1.2,1,1,1.2,1.2,1])
             a.write(r["Tendon"])
-            suffix=f"{_project_widget_epoch()}_{fp}_{i}_{mode}_{namespace}"
+            suffix=f"{_project_widget_epoch()}_{fp}_{i}_{mode}_{namespace}_{stage_modes.index(stage_mode)}"
             if common:
                 b.write(n);c.write(dia);d.write(area)
                 nr,dr,ar=n,dia,area
@@ -7281,10 +7289,10 @@ def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2
                 with c: dr=st.number_input("Diameter",min_value=.1,value=float(r["Diameter (mm)"]),step=.1,label_visibility="collapsed",key=f"d_{suffix}")
                 with d: ar=st.number_input("Area/strand",min_value=.01,value=float(r["Strand area (mm²)"]),step=.1,label_visibility="collapsed",key=f"a_{suffix}")
             e.write(f"{r['CSI Aps (mm²)']:,.1f}")
-            with f: order=st.number_input("Jack order",min_value=1,max_value=len(rows),value=int(r["Sequence"]),step=1,label_visibility="collapsed",key=f"j_{suffix}")
+            with f: order=st.number_input("Jack stage",min_value=1,max_value=len(rows),value=int(float(suggested.get(r["Tendon"],r["Sequence"]))),step=1,label_visibility="collapsed",key=f"j_{suffix}")
             edited.append({**r,"Count":int(nr),"Diameter (mm)":float(dr),"Strand area (mm²)":float(ar),"Sequence":int(order)})
         confirmed = st.checkbox("I confirm these are the actual tendon sizes and stressing sequence",
-                                value=bool(saved.get("confirmed") and saved.get("source_fingerprint")==fp),
+                                value=False,
                                 key=f"{form_key}_confirmed")
         submit = st.form_submit_button("Save / validate tendon schedule")
     if submit:
@@ -7306,7 +7314,7 @@ def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2
         if inline_recovery and submit:
             # Close the recovery form and re-evaluate all gates using saved data.
             st.rerun()
-        st.success(f"Actual schedule confirmed · {len(checked)} tendons · Aps,total = {sum(r['CSI Aps (mm²)'] for r in checked):,.0f} mm²")
+        st.success(f"Actual schedule confirmed · {len(checked)} tendons / {len({r['Sequence'] for r in checked})} jacking stages · Aps,total = {sum(r['CSI Aps (mm²)'] for r in checked):,.0f} mm²")
     st.caption("A changed tendon workbook invalidates the physical schedule. A mismatch requires correction of actual inputs or the CSI model; no source area is silently overwritten.")
 
 
@@ -10166,6 +10174,10 @@ def _show_segmental_result(result, *, detailed=True):
     show_engineering_table(pd.DataFrame([{"Component":k.title(),"Average stress loss (MPa)":v,"% of total Pj":100*v/result["fpj_mpa"]} for k,v in comp.items()]+
         [{"Component":"TOTAL","Average stress loss (MPa)":result["fpj_mpa"]-result["fpe_mpa"],"% of total Pj":result["loss_pct"]}]))
     st.caption("Negative values indicate a stress gain, e.g. elastic extension at permanent-load application.")
+    st.markdown("#### Jacking stage / elastic shortening audit")
+    st.caption(f"{len(result['tendons'])} tendons / {len(result['jacking_stages'])} stages · jacking-only ES {result['jacking_es_avg_mpa']:.2f} MPa (area-weighted). Combined elastic component also includes released self-weight and SDL elastic response.")
+    show_engineering_table(pd.DataFrame(result["jacking_stages"]))
+    st.caption("Equal stage numbers are modeled as ideal simultaneous jacking and lock-off; only previously locked tendons incur shortening caused by the new group. This does not eliminate anchorage or later losses.")
     st.markdown("#### Tendon-by-tendon final stress and force")
     table=pd.DataFrame(result["tendons"])
     st.dataframe(table,hide_index=True,use_container_width=True)
@@ -10214,7 +10226,11 @@ def render_prestress_effective_prestress_source_map() -> None:
     if problems or span_problems:
         st.info("Calculation is paused until the readiness checks above are resolved. No loss result has been generated.")
         return
-    st.caption("Supported: one simply supported prismatic span, representative concrete age, sequential one-end jacking in one campaign, self-weight released then, one subsequent uniform permanent load, elastic gross section and freely sliding external tendons. Other staging or deviator restraint requires a dedicated time-step analysis.")
+    stages=sorted({int(float(r["Sequence"])) for r in rows})
+    st.caption(f"Saved stressing sequence: {len(rows)} tendons in {len(stages)} jacking stages. Equal stage numbers are simultaneous.")
+    with st.expander("Review / change confirmed tendon schedule",expanded=False):
+        _render_actual_tendon_schedule(model, namespace="4_6_edit", inline_recovery=True)
+    st.caption("Supported: one simply supported prismatic span, representative concrete age, ordered single or simultaneous groups of one-end tendons in one campaign, maintained jacking targets and joint lock-off within a group, independent anchor set, self-weight released then, one subsequent uniform permanent load, elastic gross section and freely sliding external tendons. Staggered lock-off or other staging requires a dedicated analysis.")
     ps=D["prestress"];m=D["materials"]
     old=ps.get("segmental_time_step_inputs") or {}
     try:
@@ -10350,7 +10366,7 @@ def page_prestress_losses(sub: str) -> None:
     if sub == "4.1 General":
         render_prestress_losses_source_gate_panel()
         return
-    if sub in {"4.2 Friction","4.3 Anchor Set","4.4 Elastic Shortening","4.5 Time-Dependent Losses"}:
+    if sub in {"4.2 Friction","4.3 Anchor Set","4.5 Time-Dependent Losses"}:
         st.warning("Legacy component diagnostic only — not adopted into the incremental final-age calculation in 4.6.")
     summary = prestress_loss_summary(prestress_inputs())
     if sub == "4.2 Friction":
@@ -10358,7 +10374,21 @@ def page_prestress_losses(sub: str) -> None:
     elif sub == "4.3 Anchor Set":
         render_prestress_anchor_set_source_model()
     elif sub == "4.4 Elastic Shortening":
-        render_prestress_elastic_shortening_source_model()
+        result=_segmental_current_result()
+        if result:
+            st.markdown("#### Actual saved jacking stages — Section 4.6 result")
+            a,b,c=st.columns(3)
+            with a: card("JACKING STAGES",str(len(result["jacking_stages"])),f"{len(result['tendons'])} tendons")
+            with b: card("JACKING-ONLY ES",f"{result['jacking_es_avg_mpa']:.2f} MPa","Area-weighted average","warn")
+            with c: card("NET ELASTIC COMPONENT",f"{result['components']['elastic']:.2f} MPa","Includes SW/SDL elastic response","warn")
+            show_engineering_table(pd.DataFrame(result["jacking_stages"]))
+            show_engineering_table(pd.DataFrame(result["tendons"])[["Tendon","Jack stage","Jacking ES (MPa)","elastic (MPa)"]])
+            st.warning("Representative engineering-review estimate only. Simultaneous groups assume maintained jack targets and joint lock-off; no intra-group sequential shortening is imposed. Calculate or revise the schedule in 4.6.")
+        else:
+            st.info("Calculate Section 4.6 after confirming the actual jack stages to see the current grouped elastic-shortening result.")
+            with st.expander("Legacy sequential component diagnostic (not used in final loss)",expanded=False):
+                st.warning("Legacy diagnostic only — not the actual jacking-stage analysis and not adopted into 4.6.")
+                render_prestress_elastic_shortening_source_model()
     elif sub == "4.5 Time-Dependent Losses":
         render_prestress_creep_shrinkage_stage_source_map()
     elif sub == "4.6 Effective Prestress":
@@ -11884,7 +11914,7 @@ def page_report_qa(sub: str) -> None:
                         f"- fpe,avg = {current_loss['fpe_mpa']:.2f} MPa; total loss = {current_loss['loss_pct']:.2f}% of Pj"
                         if current_loss else "No current final-age prestress loss estimate. Complete Sections 2.4 and 4.6.")
         report_md = f"""
-# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.HF1 Summary
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.GROUPED.1 Summary
 
 ## Project
 - Bridge object: {D['project']['bridge_object']}
@@ -11958,7 +11988,7 @@ def render_project_save_panel() -> None:
             "Project snapshot available: yes"
         )
         meta = project.get("meta", {}) if isinstance(project, dict) else {}
-        st.caption("App release: COMMERCIAL.PSLOSS.AUTOINPUT.HF1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
+        st.caption("App release: COMMERCIAL.PSLOSS.GROUPED.1")  # supersedes COMMERCIAL.TENDON.SOURCEGUARD.1, COMMERCIAL.FEA.AUDIT.1 and COMMERCIAL.FEA.GUIDE.1
         st.caption(
             f"App schema: {PROJECT_SCHEMA_VERSION} · "
             f"Loaded source schema: {meta.get('source_file_schema_version', meta.get('loaded_schema_version', '-'))} · "

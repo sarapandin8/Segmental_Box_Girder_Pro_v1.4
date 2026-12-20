@@ -1,3 +1,14 @@
+# Segmental Box Girder Pro — COMMERCIAL.PSLOSS.GROUPED.1
+
+Supports actual grouped stressing of multiple external tendons in one representative jacking campaign.
+
+- Jack stage numbers are consecutive from 1, with equal numbers indicating simultaneous stressing and ideal joint lock-off. Single-tendon stages and arbitrary mixed group sizes are supported, including older confirmed unique-order schedules. In 2.4 or 4.6, the L/R suggestion is available for unambiguous complete name pairs and follows imported tendon order. The proposal is not automatically confirmed. Users can edit stage numbers and must confirm the actual sequence.
+- Solver applies the combined post-seating target profiles of each group in one increment. Only already locked tendons participate in the elastic compatibility solve for the new group. No fictitious sequence within a simultaneous group is imposed. This is a representative model assuming maintained jack targets, joint lock-off and independent anchor-set profiles; it is not a detailed model of staggered/partial locking, interacting seating, or two-ended stressing of one tendon. AASHTO LRFD 2020 Art. 5.9.3.2.3b and commentary provide elastic-shortening context; this is an explicit group implementation, not a prescribed group formula.
+- Section 4.6 reports group stage, total Pj and locked force after stage, per-tendon jacking ES and overall elastic component (including self-weight/SDL elastic changes). 4.4 displays the same current calculated grouped result rather than presenting the legacy sequential approximation as the actual result. Previously saved calculations are stale by solver revision and require recalc. CSI input profiles and Pj are unchanged; downstream remains review-only.
+- QA: 255 automated tests, including independent analytic symmetric-group benchmark, permutation invariance within groups, zero jacking-only shortening for one simultaneous stage with nonzero anchorage, contiguous stage checks and backward compatibility. Actual BG45 source JSON UI test of L/R proposal, confirmation of eight groups, loss solve, 4.4 group audit, JSON restore and source guards. Test assumptions only: sequential 16.192981% versus 8 pairs 15.997125%; same Pj 68,752 kN. No private project files or cache are redistributed.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.PSLOSS.AUTOINPUT.HF1
 
 Hotfix for the generic 4.6 Calculate blocker reported after loading a previously saved project. The existing BG45 source-review JSON contains the adopted layout and matching FEA cuts but not a confirmed physical strand/jacking schedule.
