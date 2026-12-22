@@ -70,3 +70,12 @@ def test_linked_stale_result_fingerprint_on_source_changes():
         ("materials","relaxation_80_pct",3.5)]:
         q=deepcopy(p);q[group][key]=value
         assert input_fingerprint(q,{}, {},config)!=a
+
+
+def test_poorly_ventilated_internal_cell_half_perimeter():
+    p=project()
+    p["prestress"]["crsh_drying_perimeter_basis"]="Outer + 50% inner void perimeter"
+    a=linked_inputs(p)
+    assert a["drying"]["inner_fraction"]==.5
+    assert a["drying"]["total_m"]==19
+    assert a["vs_in"]==pytest.approx(6/19/.0254)

@@ -74,7 +74,8 @@ def test_default_project_has_no_blocking_validation_errors():
     counts = issue_counts(issues)
     assert counts["ERROR"] == 0
     workflow = workflow_status(d, issues)
-    assert all(row["Status"] in {"READY", "REVIEW"} for row in workflow)
+    assert all(row["Status"] in {"READY", "REVIEW", "NOT EVALUATED"} for row in workflow)
+    assert next(row for row in workflow if row["Workflow item"]=="SLS Stress")["Status"]=="NOT EVALUATED"
 
 
 def test_schema_is_added_to_legacy_project():

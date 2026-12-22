@@ -610,8 +610,8 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
                 ValidationIssue(
                     "WARNING",
                     "FEA Results",
-                    "The three-stage FEA source package is ready, but Sections 6–9 are not yet connected to these imported demands.",
-                    recommendation="Do not interpret existing Section 6–8 results as calculated from the imported Section 5 sources until a separate connection milestone is completed.",
+                    "The three-stage FEA source package is ready, but full design remains incomplete. Sections 6 and 8 have restricted reviews; Sections 7 and 9 are pending.",
+                    recommendation="Legacy keyed values must not be treated as current design. Use confirmed Sections 6 and 8 reviews; complete the remaining ULS and displacement routes.",
                     issue_code="FEA_DOWNSTREAM_NOT_CONNECTED",
                 )
             )
@@ -686,11 +686,10 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
         ))
 
     if basis["ready"]:
-        from core.segmental_loss import validate_schedule, source_span, input_fingerprint
+        from core.segmental_loss import validate_schedule, source_span
+        from core.prestress_handoff import current_loss_result, handoff_status
         model = project.get("tendon_layout", {}).get("adopted_model") or {}
         schedule = project.get("tendon_layout", {}).get("actual_strand_schedule") or {}
-        cfg = ps.get("segmental_time_step_inputs") or {}
-        result = ps.get("segmental_time_step_result") or {}
         try:
             _, schedule_problems = validate_schedule(model, schedule)
             _, extent_problems = source_span(project, model)
@@ -700,8 +699,7 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
                     recommendation="Resolve Section 2.4 tendon size, sequence and imported cut/profile extent.",
                     issue_code="TENDON_SCHEDULE_REVIEW",
                 ))
-            current = not (schedule_problems or extent_problems) and bool(cfg and result) and (
-                result.get("input_fingerprint") == input_fingerprint(project, model, schedule, cfg))
+            current = current_loss_result(project) is not None
             issues.append(ValidationIssue(
                 "WARNING", "Prestress losses",
                 "Representative final-age loss result requires engineering review; not adopted for design." if current
@@ -709,6 +707,14 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
                 recommendation="Review actual stage history and material data in Section 4.6; no automatic downstream adoption.",
                 issue_code="PRESTRESS_TIMESTEP_REVIEW",
             ))
+            if current:
+                freshness = handoff_status(project)
+                issues.append(ValidationIssue(
+                    "INFO" if freshness["status"] == "REANALYSIS RECORDED" else "WARNING",
+                    "FEA demand", "Prestress reanalysis: " + freshness["status"],
+                    recommendation=freshness["note"],
+                    issue_code="PRESTRESS_REANALYSIS_PROVENANCE",
+                ))
         except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
             issues.append(ValidationIssue(
                 "ERROR", "Prestress losses", "Stored tendon schedule or loss inputs are invalid.",
@@ -740,10 +746,10 @@ def workflow_status(project: Dict, issues: list[ValidationIssue] | None = None) 
         ("Prestress Losses", {"Prestress losses"}, "Friction, elastic shortening, creep, shrinkage, relaxation"),
         ("FEA Demand", {"ULS demand / reinforcement", "FEA Results"}, "Three-stage imported force sources and downstream connection state"),
         ("Rail Actions", {"Rail actions"}, "EN centrifugal-force inputs"),
-        ("ULS Flexure", {"FEA Results"}, "Current-project design not evaluated; demand handoff only"),
+        ("ULS Flexure", {"FEA Results"}, "Restricted PT-only P–M3 review; no full biaxial or code acceptance"),
         ("ULS Shear/Torsion", {"AASHTO 5.8.6", "FEA Results"}, "Segmental box-girder shear/torsion design basis; current-project design not evaluated"),
-        ("SLS Stress", {"FEA Results"}, "Current-project design not evaluated"),
-        ("Deflection", {"FEA Results"}, "Displacement source and design connection pending"),
+        ("SLS Stress", {"FEA Results"}, "Partial normal-stress review; limits, scope and local joint checks require engineering review"),
+        ("Deflection", set(), "Separate sampled vertical displacement source; explicit criterion; no staged analysis or full railway serviceability acceptance"),
         ("Report / QA", {"Report"}, "Calculation trace and issue summary"),
     ]
     out = []
@@ -754,5 +760,24 @@ def workflow_status(project: Dict, issues: list[ValidationIssue] | None = None) 
             status = "REVIEW"
         else:
             status = "READY"
+        if item in {"ULS Flexure", "ULS Shear/Torsion", "Deflection"}:
+            status = "NOT EVALUATED" if status != "BLOCKED" else status
+        if item == "ULS Flexure":
+            from core.uls_flexure_review import current_review as current_uls_review
+            _, status = current_uls_review(project)
+        if item == "ULS Shear/Torsion":
+            from core.member_shear_torsion import current as current_member
+            _, status = current_member(project)
+            note = "Restricted B-region member review; separate typical joint and lateral/local checks remain required"
+        if item == "Deflection":
+            from core.deflection_review import current as current_deflection
+            _, status = current_deflection(project)
+            if status.startswith("NOT EVALUATED"):status="NOT EVALUATED"
+        if item == "SLS Stress":
+            from core.sls_stress_review import current_review
+            _, review_state = current_review(project)
+            status = review_state
+        if categories & error_categories:
+            status="BLOCKED"
         out.append({"Workflow item": item, "Status": status, "QA note": note})
     return out

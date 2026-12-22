@@ -12,6 +12,7 @@ from core.aashto_units import KIP_TO_KN, FT_TO_M, KSI_TO_MPA
 
 KCF_TO_KN_M3 = KIP_TO_KN / FT_TO_M**3
 POLICY = "linked-inputs-v1"
+DRYING_FRACTIONS = {"Outer perimeter only":0., "Outer + 50% inner void perimeter":.5, "Outer + inner void perimeter":1.}
 
 
 def _number(v, name, *, positive=False):
@@ -46,7 +47,7 @@ def drying_geometry(project):
     ps, sec = project["prestress"], project["section"]
     area = _number(sec["Ac_m2"], "section area", positive=True)
     basis = ps.get("crsh_drying_perimeter_basis", "Outer + inner void perimeter")
-    if basis not in ("Outer perimeter only", "Outer + inner void perimeter"):
+    if basis not in DRYING_FRACTIONS:
         raise ValueError("Select the exposed drying perimeter basis in 3.8.")
     rows = sec.get("coordinate_rows") or []
     if rows:
@@ -63,11 +64,12 @@ def drying_geometry(project):
         outer = _number(ps.get("u_outer_m",0), "outer drying perimeter", positive=True)
         inner = _number(ps.get("u_inner_m",0), "inner drying perimeter")
         source = "3.8 saved report/entered perimeter (review; no polygon available)"
-    total = outer + (inner if basis == "Outer + inner void perimeter" else 0.)
+    fraction = DRYING_FRACTIONS[basis]
+    total = outer + fraction * inner
     if not total > 0:
         raise ValueError("Exposed drying perimeter must be positive.")
     return {"area_m2": area, "outer_m": outer, "inner_m": inner, "total_m": total,
-            "vs_in": area / total / .0254, "basis": basis, "source": source}
+            "vs_in": area / total / .0254, "basis": basis, "inner_fraction":fraction, "source": source}
 
 
 def linked_inputs(project):

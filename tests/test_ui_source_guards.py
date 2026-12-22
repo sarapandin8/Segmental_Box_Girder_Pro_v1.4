@@ -590,7 +590,7 @@ def test_loads33_crsh_minimal_input_geometry_trace():
     assert "CR&SH input assistant" in src
     assert "Relative humidity RH (%)" in src
     assert "Drying perimeter basis" in src
-    assert "Outer perimeter only" in src
+    assert "Outer perimeter only" in (APP_SOURCE.parent / "core" / "segmental_inputs.py").read_text(encoding="utf-8")
     assert "Outer + inner void perimeter" in src
     assert "update_crsh_derived_parameters" in src
     assert "V/S=\\frac{A_c}{u_{total}}" in src
@@ -605,8 +605,8 @@ def test_loads34_crsh_drying_perimeter_guidance_and_tf_years():
     readme = README_SOURCE.read_text(encoding="utf-8")
     assert "COMMERCIAL.LOADS.34" in readme
     assert "Drying perimeter basis guidance" in src
-    assert "inner void perimeter is included only when the void surface is exposed or ventilated" in src
-    assert "Use <b>Outer perimeter only</b> when the internal void is sealed" in src
+    assert "50% inner perimeter for poorly ventilated enclosed cells" in src
+    assert "Use outer only for sealed/non-drying cells" in src
     assert "tf_days / 365.25" in src
     assert "tf_years" in src
     assert "≈ {tf_years:.1f} yr" in src
@@ -951,7 +951,8 @@ def test_psloss14_header_and_next_step_consistency_cleanup():
     assert "PSLOSS.25 calculation-readiness snapshot" in src
     assert "EFFECTIVE PRESTRESS" in src
     assert "4.6 Effective Prestress final combination gate is next" in src
-    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
+    assert "segmental_box_girder_review_DRAFT.md" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_psloss16_18_creep_shrinkage_complete_preview():
@@ -1024,7 +1025,8 @@ def test_psloss21_relaxation_source_model_and_gated_preview():
     assert "\\Delta f_{pR2}=\\Delta f_{pR1}" in src
     assert "Relaxation preview" in src
     assert "4.6 must combine relaxation" in src
-    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
+    assert "segmental_box_girder_review_DRAFT.md" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_psloss22_time_dependent_loss_tabs_and_rename():
@@ -1064,7 +1066,8 @@ def test_psloss23_time_dependent_handoff_summary_and_relaxation_wording_polish()
     assert "Selected time-dependent subtotal = creep + shrinkage + relaxation" in src
     assert "Refined TD preview subtotal" in src
     assert "fpx after refined TD preview" in src
-    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
+    assert "segmental_box_girder_review_DRAFT.md" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_psloss24_crsh_source_gate_compatibility_fix():
@@ -1079,7 +1082,8 @@ def test_psloss24_crsh_source_gate_compatibility_fix():
     assert "SOURCE PARTIAL" in src
     assert "def _psloss_crsh_handoff_rows" in src
     assert "f = state.get(\"factors\", {})" in src
-    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
+    assert "segmental_box_girder_review_DRAFT.md" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_psloss25_general_readiness_register_next_step_polish():
@@ -1098,7 +1102,8 @@ def test_psloss25_general_readiness_register_next_step_polish():
     assert "PREVIEW READY / SOURCE REVIEW REQUIRED" in src
     assert "NEXT MILESTONE" in src
     assert "component-combination rule" in src
-    assert "segmental_box_girder_psloss_timestep1_summary.md" in src
+    assert "segmental_box_girder_review_DRAFT.md" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_ui_psloss1_prestress_losses_uses_loads_style_horizontal_subpage_nav():
@@ -1160,7 +1165,8 @@ def test_ui_sidebar2_removes_project_status_and_global_figure_system_from_sideba
     assert "global Figure System control" in src
     assert "ACTIVE CONTEXT" in src
     assert "Load Project JSON" in src
-    assert "COMMERCIAL.UI.SIDEBAR.2 removes the global Figure System control" in src
+    assert "Report figure mode" in src
+    assert "prepared.markdown.encode" in src
 
 
 def test_psloss26a_effective_prestress_loss_audit_and_formula_polish():

@@ -13,7 +13,7 @@ import numpy as np
 
 MPA_PER_KSI = 6.894757293168
 COMPONENTS = ("friction", "anchorage", "elastic", "creep", "shrinkage", "relaxation")
-REVISION = "segmental-incremental-1-linked-2-grouped"
+REVISION = "segmental-incremental-1-linked-4-engineering-audit"
 
 
 def schedule_rows(model, saved=None):
@@ -291,6 +291,8 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     # self weight engagement at release, subsequent SDL at entered age.
     d=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsw))/Eci)
     stress+=d[:,None]; losses["elastic"]-=d
+    release_avg=avg(stress).copy()  # post-jacking, post-self-weight release, before SDL
+    release_pe=aps*release_avg/1000
     applied=dead(qsw)
     if sdl_age==age:
         d=np.linalg.solve(matrix,-Ep*avgstrain(dead(qsdl))/Eci)
@@ -335,9 +337,13 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
         output.append({"Tendon":t["tendon"],"Jack stage":int(stage_ids[i]),"Aps (mm²)":float(aps[i]),"Pj (kN)":float(pj[i]),
            "Jacking ES (MPa)":float(jacking_es[i]),
            "fpj (MPa)":float(fj[i]),**{c+" (MPa)":float(losses[c][i]) for c in COMPONENTS},
+           "fpe release avg (MPa)":float(release_avg[i]),"Pe release (kN)":float(release_pe[i]),
            "fpe avg (MPa)":float(mean[i]),"fpe min (MPa)":float(stress[i].min()),"Pe (kN)":float(pe[i]),
            "Final loss (%)":float(100*(1-pe[i]/pj[i]))})
     return {"revision":REVISION,"span_m":L,"pj_kn":total_pj,"pe_kn":total_pe,
+            "release_pe_kn":float(release_pe.sum()),
+            "release_fpe_mpa":float(np.dot(aps,release_avg)/aps.sum()),
+            "release_loss_pct":100*(1-float(release_pe.sum())/total_pj),
             "fpe_mpa":float(np.dot(aps,mean)/aps.sum()),"loss_pct":100*(1-total_pe/total_pj),
             "fpj_mpa":float(total_pj*1000/aps.sum()),"tendons":output,"history":trace,
             "jacking_stages":stage_trace,
@@ -348,12 +354,14 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
 
 
 def input_fingerprint(project,model,schedule,cfg):
-    """Cache identity; a change of source or engineering inputs invalidates results."""
+    """Physical loss input identity; refreshed force workbooks are not solver inputs.
+
+    Recheck source_span separately every time a saved result is consumed.
+    """
     payload={"revision":REVISION,"project":project["project"],"materials":project["materials"],
              "section":{k:project["section"].get(k) for k in ("Ac_m2","I33_m4","I22_m4","yt_from_top_m")},
              "loss_inputs":{k:project["prestress"].get(k) for k in ("mu_external","wobble_external_per_m","anchor_set_mm","RH_percent")},
-             "model":model.get("model_fingerprint"),"schedule":schedule,"config":cfg,
-             "fea_sources":{k:v.get("sha256") for k,v in project.get("fea_results",{}).get("stage_imports",{}).items()}}
+             "model":model.get("model_fingerprint"),"schedule":schedule,"config":cfg}
     # Live source fields must invalidate a formerly saved result even when its
     # previously resolved config remains unchanged (including the other pages).
     if cfg.get("input_policy"):

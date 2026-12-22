@@ -78,7 +78,7 @@ WORKSPACES = [
         "id": "uls_shear_torsion",
         "label": "7 ULS Shear / Torsion",
         "title": "7 ULS Shear and Torsion Design",
-        "subpages": ["7.1 Basis", "7.2 Critical Section", "7.3 Shear Check", "7.4 Torsion Check", "7.5 Reinforcement", "QA / Report Preview"],
+        "subpages": ["7.1 Basis", "7.2 Critical Section", "7.3 Shear Check", "7.4 Torsion Check", "7.5 Reinforcement", "7.6 Segmental Joints / Shear Keys", "7.7 Conservative Joint Envelope", "QA / Report Preview"],
     },
     {
         "id": "sls_stress",
