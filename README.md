@@ -1,3 +1,16 @@
+# Segmental Box Girder Pro — COMMERCIAL.AUTODESIGNINPUTS.1
+
+## Compact, source-linked design inputs
+
+- Section 6.1 proposes all available factored strength cases, the active cut/tendon extent, adopted section geometry, imported FEA source identity and current reconciled Section 4 effective tendon stress. A matching recorded model-run reference is reused if available; otherwise workbook identity is shown, not a fabricated model-run attestation. It uses a single scoped confirmation and clearly lists genuine blockers before enabling Calculate. Advanced scope, force conventions, manual inputs and source references are expandable.
+- A single enclosed void permits a conservative **geometry-only candidate** for maximum clear wall length / minimum ligament thickness, computed from the adopted polygon. It is not a code-specific slenderness calculation: confirm that it bounds actual wall clear lengths and effective net thickness. Reduced effective flange width, unmodelled local geometry, variable-wall and unsupported slenderness cases are not silently accepted. Full-width use, simply supported span, tendon projection, actual sign conventions, load-case roles and PT-only scope remain reviewed assumptions.
+- Section 8.1 reuses source references, extent and section proposal for the compact service-stress form. Stress criteria remain explicitly selected by the engineer; blank criteria yield demand only. Source changes invalidate affected results. Previously saved projects retain their tendon data and force records; legacy input configurations remain supported.
+- On historical BG45 source-only JSON, the 18 actual strength cases are proposed, 16 tendons and 3,696 normalized force rows retained, and the geometry-only wall ratio candidate is 17.681. A missing current effective-stress ledger remains a visible blocker rather than a guessed result. Legacy support labels conflicting with the actual analysis extent are flagged. No BG45 ULS capacity or design acceptance is inferred.
+- No change to prestress-loss numerical equations, flexure resistance equations, shear/torsion or joint calculations. The existing restricted uniaxial PT-only review is not a full ULS design, and the new compact workflow is not a bypass of engineering validation.
+- QA: focused tests, Streamlit AppTest with source-complete synthetic and historical BG45 data, and synthetic Word exports in all three modes (26 / 30 / 34 pages; no text boxes outside page bounds). Actual Windows installation and actual project design acceptance remain outstanding.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.AUTOTRANSFER.1
 
 ## Automatic transfer-stage web principal tension

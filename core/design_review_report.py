@@ -163,6 +163,9 @@ def _add_flexure(doc,r,state):
         ("Stress-block coefficients",f"alpha1 = {r['alpha']:.4f}; beta1 = {r['beta']:.4f}"),
         ("Review reduction",f"phi = {r['phi']:.3f} (screening choice); Xu/t = {c['wall_slenderness']:.3f}; phi_w = {r['phi_w']:.3f}")
     ],[2,4.6])
+    if c.get("auto_basis"):
+        ab=c["auto_basis"]
+        doc.add_paragraph("Input provenance: "+ab.get("run_mode","—")+"; "+ab.get("wall_trace","—"))
     doc.add_heading("6.2 Resistance method",2)
     doc.add_paragraph("AASHTO LRFD 2020 Articles 5.6.2.2 and 5.6.3.1.2. Projected tendon area and dp are derived at the actual cut; net block area Ac and centroid zc are integrated over the outer polygon less internal voids. For independent envelopes, use a lower bound on both force-lever-arm products over the complete axial range; M3 demand is bounded separately. The following governing trace uses mm and MPa.")
     doc.add_heading("6.3 Case governing results",2)

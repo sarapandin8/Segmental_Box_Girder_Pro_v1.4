@@ -12307,41 +12307,24 @@ def _render_uls_flexure_review(sub):
         if not result:st.info(status+" — complete 6.1 Basis to calculate.")
         else:_render_uls_flexure_result(result,chart=sub=="6.3 Span Results",key="uls_"+sub+"_"+str(_project_widget_epoch()))
         return
-    st.latex(r"f_{ps}=\min\left(f_{py},f_{pe}+6205.28\frac{d_p-c}{\ell_e}\right),\quad \ell_e=\ell_i\ (N_s=0)")
-    st.latex(r"C=\alpha_1 f'_c A_c/1000,\quad T=A_{ps,proj} f_{ps}/1000,\quad C-T=P_u/(\phi\phi_w)")
-    st.caption("AASHTO 2020 5.6.3.1.2 and 5.6.2.2: concrete compression block integrated over actual outer polygon minus voids. Aps and dp from the adopted tendon paths at each cut; maximum actual 3D tendon length used as representative le. Review φ=0.75 (chosen screen) and additional wall reduction, not blanket code factors.")
-    st.markdown("[CSI — Include Tendon Forces](https://docs.csiamerica.com/help-files/csibridge/Home_tab/Display_panel/Show_Bridge_Forces_Stresses.htm)")
-    st.caption(f"Imported extent {L:.3f} m · {len(cuts)} actual section cuts · {len(model['tendons'])} adopted tendons. Use entire bridge section, Include Tendon Forces ON, Model Tendons as Elements. Confirm actual external + secondary strength resultants and correct centroidal axes.")
+    from core.design_autofill_ui import render_uls_basis
     old=result["config"] if result else {}
     key=f"uls_review_{_project_widget_epoch()}_{uls_source_fingerprint(D)[:16]}"
-    run=st.text_input("Actual CSI model / run reference",old.get("run_reference",""),key=key+"_run")
-    pt=st.text_input("Strength combination / prestress source basis",old.get("pt_basis",""),key=key+"_pt",placeholder="Confirmed tendon-inclusive ULS export; actual factored loads and PT case")
-    geo=st.text_input("Applicable prismatic section / effective flange width and exclusions",old.get("geometry_reference",""),key=key+"_geo")
-    a,b=st.columns(2)
-    start=a.number_input("Reviewed interval start (m)",0.,L,float(old.get("start_m",0.)),format="%.5f",key=key+"_start")
-    end=b.number_input("Reviewed interval end (m)",0.,L,float(old.get("end_m",L)),format="%.5f",key=key+"_end")
-    a,b=st.columns(2)
-    sign=a.selectbox("Positive CSI M3 causes",[1,-1],index=0 if old.get("m3_sign",1)==1 else 1,format_func=lambda v:"Top compression" if v==1 else "Bottom compression",key=key+"_sign")
-    slender=b.number_input("Reviewed maximum wall slenderness Xu/t",min_value=0.,value=old.get("wall_slenderness"),format="%.3f",key=key+"_wall")
-    normal=st.checkbox("Normal-weight concrete in applicable AASHTO stress-block range",value=old.get("normal_weight",False),key=key+"_normal")
-    simple=st.checkbox("Simply supported full-span external tendons, Ns = 0; anchor-to-anchor length reviewed",value=old.get("simple_span",False),key=key+"_simple")
-    val=uls_linked_fpe(D)
-    opts=["manual"]+(["linked_minimum"] if val is not None else [])
-    mode=st.radio("Effective tendon stress source",opts,index=opts.index(old.get("fpe_mode")) if old.get("fpe_mode") in opts else 0,format_func=lambda v:"Reviewed minimum design fpe (manual)" if v=="manual" else "Current Section 4.6 model — minimum local final fpe",key=key+"_mode")
-    fpe=st.number_input("Reviewed final fpe (MPa)",min_value=0.,value=old.get("fpe_mpa"),format="%.3f",key=key+"_fpe") if mode=="manual" else None
-    if mode=="linked_minimum":st.info(f"Section 4 model minimum local stress = {val:.3f} MPa. This is not an independently verified design value.")
-    ref=st.text_input("Effective stress reference / engineer adoption",old.get("fpe_reference",""),key=key+"_ref")
-    cases=sorted({r["OutputCase"] for r in src["records"]})
-    selected=st.multiselect("Confirmed factored strength cases",cases,default=[v for v in old.get("cases",[]) if v in cases],key=key+"_cases")
-    conf=st.checkbox("I confirm the actual model and selected factored cases, tendon-inclusive entire-section external + secondary resultants (no primary PT double count), P tension positive, moment about section centroid, indicated M3 sign, geometry/effective width and tendon projection applicable to all reviewed cuts and both cut sides. I accept the restricted PT-only uniaxial review (M2, reinforcement, joints, stability and ultimate tendon geometry not checked).",key=key+"_conf")
-    if st.button("Calculate and save ULS P–M3 review",key=key+"_calc"):
+    try:
+        cfg,missing=render_uls_basis(D,src,L,cuts,model,old,key)
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError) as exc:
+        st.warning(f"DESIGN NOT EVALUATED — {exc}")
+        return
+    if st.button("Calculate and save ULS P–M3 review",key=key+"_calc",disabled=bool(missing),type="primary"):
         try:
-            result=save_uls_review(D,dict(confirmed=conf,run_reference=run,pt_basis=pt,geometry_reference=geo,fpe_reference=ref,start_m=start,end_m=end,m3_sign=sign,wall_slenderness=slender,normal_weight=normal,simple_span=simple,fpe_mode=mode,fpe_mpa=fpe,cases=selected))
+            result=save_uls_review(D,cfg)
             status="ULS P–M3 REVIEW CURRENT"
             st.success("Section 6 review saved. See 6.2 Capacity and 6.3 Span Results; save Project JSON to retain.")
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:st.error(str(exc))
     st.caption(f"Saved result: {status}. Edits do not replace the saved result until Calculate is pressed.")
-    if result:_render_uls_flexure_result(result,key=key+"_result")
+    if result:
+        with st.expander("Saved governing results",expanded=False):
+            _render_uls_flexure_result(result,key=key+"_result")
 
 
 def page_uls_flexure(sub: str) -> None:
@@ -12530,30 +12513,54 @@ def _render_sls_source_review(sub):
             stage="transfer" if sub=="8.2 Transfer" else "service" if sub=="8.3 Final" else None
             _render_current_sls_result(result,stage=stage,chart=stage is not None,key="sls_"+str(stage)+"_"+str(_project_widget_epoch()))
         return
-    st.latex(r"\sigma=\frac{P/A+c x+d y}{1000},\qquad \begin{bmatrix} I_{22}&I_{xy}\\I_{xy}&I_{33}\end{bmatrix}\begin{bmatrix}c\\d\end{bmatrix}=\begin{bmatrix}s_2M_2\\s_3M_3\end{bmatrix}")
-    st.caption("kN, m → MPa. P compression negative; x/y centroid-relative transverse/upward. Each Max/Min component is bounded independently at each outer concrete vertex, never treated as coincident.")
-    show_engineering_table(pd.DataFrame([{"A (m²)":sec["A_m2"],"I33 (m⁴)":sec["I33_m4"],"I22 (m⁴)":sec["I22_m4"],"Ixy (m⁴)":sec["Ixy_m4"],"Vertices":len(sec["verts_mm"])}]))
-    st.markdown("[CSI — bridge force results and Include Tendon Forces](https://docs.csiamerica.com/help-files/csibridge/Home_tab/Display_panel/Show_Bridge_Forces_Stresses.htm) · [CSI — local force convention](https://docs.csiamerica.com/help-files/csibridge/Output_Conventions/Frame_Element_Internal_Forces_Output_Conventions.htm)")
+    from core.design_autofill import common_proposal, usable_wall, wall_trace
+    try:
+        proposal=common_proposal(D,[src["transfer"],src["service"]])
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError) as exc:
+        st.warning(f"DESIGN NOT EVALUATED — {exc}")
+        return
+    a,b,c,d=st.columns(4)
+    a.metric("Actual extent",f"{L:.3f} m")
+    b.metric("A",f"{sec['A_m2']:.3f} m²")
+    c.metric("I33",f"{sec['I33_m4']:.3f} m⁴")
+    d.metric("I22",f"{sec['I22_m4']:.3f} m⁴")
+    st.caption("Linked Section 2 geometry and Section 5 transfer/service sources. "+proposal["source"])
     saved=D.get("sls_elastic_review",{})
     old=result["config"] if result else saved.get("config",{}) if saved.get("source_fingerprint")==sls_source_fingerprint(D) else {}
     key=f"sls_review_{_project_widget_epoch()}_{sls_source_fingerprint(D)[:16]}"
-    ref=st.text_input("Actual CSI model / run reference",old.get("run_reference",""),key=key+"_run")
-    pt=st.text_input("Transfer and final service PT / load-combination basis",old.get("pt_basis",""),key=key+"_pt",placeholder="Actual model revision, applied final factor, no duplicated losses")
-    geom=st.text_input("Applicable prismatic geometry / excluded regions reference",old.get("geometry_reference",""),key=key+"_geom",placeholder="Drawing or model region; confirm both cut sides")
-    a,b=st.columns(2)
-    with a:start=st.number_input("Reviewed interval start (m)",0.,L,value=float(old.get("start_m",0.)),format="%.5f",key=key+"_a")
-    with b:end=st.number_input("Reviewed interval end (m)",0.,L,value=float(old.get("end_m",L)),format="%.5f",key=key+"_b")
-    a,b=st.columns(2); opts=[-1,1]
-    with a:m2=a.selectbox("Positive CSI M2 causes",opts,index=opts.index(old.get("m2_sign",-1)),format_func=lambda v:"Compression at +x" if v==-1 else "Tension at +x",key=key+"_m2")
-    with b:m3=b.selectbox("Positive CSI M3 causes",opts,index=opts.index(old.get("m3_sign",-1)),format_func=lambda v:"Compression at top (+y)" if v==-1 else "Tension at top (+y)",key=key+"_m3")
+    prior_auto=old.get("auto_inputs") or {}
+    with st.expander("Review scope, source references and calculation method",expanded=False):
+        st.caption(proposal["run"]["note"])
+        run_override=st.text_input("Actual CSI model / run reference (optional if workbook identity used)",prior_auto.get("run_override",old.get("run_reference","") if not prior_auto else ""),key=key+"_run")
+        if not run_override.strip():st.caption("Reference: "+proposal["run"]["reference"])
+        pt_note=st.text_input("Transfer and final service PT / load-combination notes (optional)",prior_auto.get("pt_note",old.get("pt_basis","") if not prior_auto else ""),key=key+"_pt")
+        geom_note=st.text_input("Applicable prismatic geometry / excluded regions notes (optional)",prior_auto.get("geom_note",old.get("geometry_reference","") if not prior_auto else ""),key=key+"_geom")
+        a,b=st.columns(2)
+        with a:start=st.number_input("Reviewed interval start (m)",0.,L,value=float(old.get("start_m",0.)),format="%.5f",key=key+"_a")
+        with b:end=st.number_input("Reviewed interval end (m)",0.,L,value=float(old.get("end_m",L)),format="%.5f",key=key+"_b")
+        a,b=st.columns(2); opts=[-1,1]
+        with a:m2=a.selectbox("Positive CSI M2 causes",opts,index=opts.index(old.get("m2_sign",-1)),format_func=lambda v:"Compression at +x" if v==-1 else "Tension at +x",key=key+"_m2")
+        with b:m3=b.selectbox("Positive CSI M3 causes",opts,index=opts.index(old.get("m3_sign",-1)),format_func=lambda v:"Compression at top (+y)" if v==-1 else "Tension at top (+y)",key=key+"_m3")
+        st.latex(r"\sigma=\frac{P/A+c x+d y}{1000},\qquad \begin{bmatrix} I_{22}&I_{xy}\\I_{xy}&I_{33}\end{bmatrix}\begin{bmatrix}c\\d\end{bmatrix}=\begin{bmatrix}s_2M_2\\s_3M_3\end{bmatrix}")
+        st.caption("P compression negative; centroid-relative coordinates; independent Max/Min bounds, not coincident. Review actual prismatic interval and both cut sides.")
+        st.markdown("[CSI — Include Tendon Forces](https://docs.csiamerica.com/help-files/csibridge/Home_tab/Display_panel/Show_Bridge_Forces_Stresses.htm)")
+    ref=run_override.strip() or proposal["run"]["reference"]
+    pt=proposal["source"]+"; actual reviewed concrete-only transfer / final service load and applied prestress basis; no additional Pe or duplicated losses. "+pt_note.strip()
+    geom=proposal["geometry_reference"]+f" Reviewed {start:.5f}–{end:.5f} m. "+geom_note.strip()
+    st.caption(f"Scope: {start:.3f}–{end:.3f} m · positive M2 → {'compression' if m2==-1 else 'tension'} at +x · positive M3 → {'compression' if m3==-1 else 'tension'} at top. Confirm actual cases, signs and applicable interval below.")
     st.markdown("**Case-specific stress criteria (positive magnitudes, MPa)**")
     mode=st.radio("Stress limit source",["manual","aashto_screen"],format_func=lambda v:"Manual / project criteria" if v=="manual" else "AASHTO 2020 conservative screening",index=1 if old.get("limit_mode")=="aashto_screen" else 0,horizontal=True,key=key+"_limitmode")
     records=[];preset_choices=[];slenderness=None;normal_weight=False
     if mode=="aashto_screen":
         st.caption("Automatic numerical limits: temporary 0.65 fci; permanent 0.45 fc; Service I including transient 0.60 φw fc. Zero tension is a deliberately strict screen throughout the section. Do not infer the load combination from its name. A complete Service III, joint and principal web tension check is still required.")
         normal_weight=st.checkbox("Normal-weight concrete confirmed",value=old.get("normal_weight",False),key=key+"_weight")
-        slenderness=st.number_input("Reviewed maximum web/flange wall slenderness Xu/t (AASHTO 5.6.4.7.1)",min_value=0.,value=old.get("wall_slenderness"),format="%.3f",key=key+"_slender")
-        st.caption("Enter the governing ratio from the actual wall clear dimensions and thickness; do not assume φw = 1.0. Approximate route limited to Xu/t ≤ 35.")
+        candidate=usable_wall(proposal)
+        slenderness=st.number_input("Reviewed maximum web/flange wall slenderness Xu/t (AASHTO 5.6.4.7.1)",min_value=0.,value=old.get("wall_slenderness") if old.get("wall_slenderness") is not None else candidate,format="%.3f",key=key+"_slender")
+        st.caption(wall_trace(proposal)+" Review all actual net walls; do not use this bound if it does not cover actual clear lengths / thickness.")
+        if candidate is not None and slenderness==candidate:
+            geom+=" "+wall_trace(proposal)
+        else:
+            geom+=" Manually reviewed wall ratio; confirm actual wall clear dimensions and thickness."
         prior={(x["Stage"],x["Case"]):x["Rule"] for x in old.get("preset_choices",[])}
         for i,item in enumerate(case_limits_template(D)):
             stage,case=item["Stage"],item["Case"]
@@ -12623,10 +12630,13 @@ def _render_sls_source_review(sub):
                 plimits.append({"Stage":stage,"Case":case,"Limit (MPa)":limit,"Reference":lref,"limit_source":route})
             pconf=st.checkbox("I confirm symmetric single-cell B-region shear-flow assumptions, both effective web thicknesses, actual minimum median flow area and additional normal/shear stress bounds (including V3), all selected cut sides and criterion applicability. Exclude local discontinuities.",key=key+"_principal_confirm")
             pcfg=dict(enabled=True,confirmed=pconf,tmin_mm=tmin,ao_min_m2=ao,transverse_mpa=sy,other_tau_mpa=other,geometry_reference=gr,additional_stress_reference=sr,limits=plimits,normal_weight_confirmed=principal_nw)
-    conf=st.checkbox("I confirm actual model/run and load cases, concrete-only entire-section resultants (Include Tendon Forces OFF), P compression negative, centroidal moment reference, signs, gross uncracked prismatic geometry for all selected cuts including both sides, and entered criteria where specified.",key=key+"_confirm")
+    from core.sls_stress_review import _hash as input_hash
+    auto_inputs=dict(model_hash=proposal["model_hash"],run_mode="manual" if run_override.strip() else proposal["run"]["mode"],run_override=run_override,pt_note=pt_note,geom_note=geom_note)
+    review_inputs=dict(run_reference=ref,pt_basis=pt,geometry_reference=geom,start_m=start,end_m=end,m2_sign=m2,m3_sign=m3,limits=records,limit_mode=mode,preset_choices=preset_choices,wall_slenderness=slenderness,normal_weight=normal_weight,principal_tension=pcfg,auto_inputs=auto_inputs)
+    conf=st.checkbox("I confirm actual model/run and load cases, concrete-only entire-section resultants (Include Tendon Forces OFF), P compression negative, centroidal moment reference, signs, gross uncracked prismatic geometry for all selected cuts including both sides, actual applicable wall ratio and entered criteria where specified.",key=key+"_confirm_"+input_hash(review_inputs)[:12])
     if st.button("Calculate and save SLS normal stress review",key=key+"_calc"):
         try:
-            result=save_sls_review(D,dict(confirmed=conf,run_reference=ref,pt_basis=pt,geometry_reference=geom,start_m=start,end_m=end,m2_sign=m2,m3_sign=m3,limits=records,limit_mode=mode,preset_choices=preset_choices,wall_slenderness=slenderness,normal_weight=normal_weight,principal_tension=pcfg))
+            result=save_sls_review(D,dict(confirmed=conf,**review_inputs))
             status="SLS REVIEW CURRENT"
             st.success("Section 8 review saved. Use 8.2 / 8.3 for results; save Project JSON to retain the inputs.")
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:st.error(str(exc))

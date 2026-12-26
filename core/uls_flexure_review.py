@@ -206,12 +206,16 @@ def _components(rows):
     raise ValueError("Unsupported or incomplete ULS source state.")
 
 def evaluate(project,cfg):
-    if cfg.get("confirmed") is not True or not all(str(cfg.get(k,"")).strip() for k in ("run_reference","pt_basis","geometry_reference","fpe_reference")):
-        raise ValueError("Confirm actual tendon-inclusive ULS model, geometry, PT basis and fpe reference.")
+    missing=[label for k,label in (("run_reference","analysis source reference"),("pt_basis","strength/PT basis"),("geometry_reference","geometry applicability"),("fpe_reference","effective stress reference")) if not str(cfg.get(k,"") or "").strip()]
+    if cfg.get("confirmed") is not True:missing.insert(0,"engineer confirmation")
+    if missing:raise ValueError("Confirm ULS basis; missing: "+", ".join(missing)+".")
     pr=project["project"];code=str(pr.get("design_code",""))
     if "AASHTO" not in code or "2020" not in code or "unbonded" not in str(pr.get("tendon_system","")).lower() or "external" not in str(pr.get("tendon_system","")).lower():
         raise ValueError("Restricted to AASHTO 2020 external/unbonded post-tensioning.")
     src,L,cuts,model=review_sources(project);sec=section_basis(project)
+    if cfg.get("auto_basis") is not None:
+        from core.design_autofill import validate_auto_basis
+        validate_auto_basis(project,cfg,src,L,model)
     a,b=_finite(cfg.get("start_m"),"start"),_finite(cfg.get("end_m"),"end")
     if not 0<=a<b<=L+1e-8:raise ValueError("Review interval outside imported extent.")
     if cfg.get("normal_weight") is not True or cfg.get("simple_span") is not True:raise ValueError("Confirm normal-weight concrete and a simply supported span with full-span anchorages (Ns=0).")

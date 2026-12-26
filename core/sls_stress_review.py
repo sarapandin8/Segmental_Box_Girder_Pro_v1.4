@@ -187,6 +187,15 @@ def evaluate(project,config):
     if config.get("confirmed") is not True or not all(isinstance(config.get(k),str) and config[k].strip() for k in ("run_reference","pt_basis","geometry_reference")):
         raise ValueError("Confirm concrete-only complete combinations, current analysis/PT basis, and geometry applicability.")
     src,L,totalcuts=review_sources(project); basis=section_basis(project)
+    if config.get("auto_inputs") is not None:
+        from core.design_autofill import common_proposal
+        inputs=config["auto_inputs"];p=common_proposal(project,[src["transfer"],src["service"]])
+        if inputs.get("model_hash")!=p["model_hash"]:
+            raise ValueError("Section 2 model description changed; reconfirm SLS assumptions.")
+        if inputs.get("run_mode") in ("recorded_handoff","workbook_only"):
+            if inputs["run_mode"]!=p["run"]["mode"] or config["run_reference"]!=p["run"]["reference"]:
+                raise ValueError("Linked analysis reference changed; reconfirm SLS sources.")
+        elif inputs.get("run_mode")!="manual":raise ValueError("Invalid SLS run reference route.")
     a,b=_finite(config.get("start_m"),"start"),_finite(config.get("end_m"),"end")
     if not 0<=a<b<=L+1e-8:raise ValueError("Review interval must be within the imported extent.")
     m2,m3=config.get("m2_sign"),config.get("m3_sign")
