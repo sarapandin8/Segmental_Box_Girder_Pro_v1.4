@@ -10676,22 +10676,37 @@ def _calculate_shared_loss(cfg):
 
 def _render_shared_loss_view(result,sub):
     from core.loss_workflow import component_rows,COMPONENT_VIEW
-    _show_segmental_result(result,detailed=False)
-    records=component_rows(result,sub)
-    show_engineering_table(pd.DataFrame(records))
-    st.caption("One current Section 4 loss ledger. All percentages use the same jacking-force basis; negative values indicate stress gain.")
     if sub in COMPONENT_VIEW:
+        # Each component page has its own current results, not the same final
+        # loss dashboard copied across every tab. Read the single audited ledger.
+        records=component_rows(result,sub)
+        st.markdown("#### Current component results")
+        cols=st.columns(len(records))
+        for col,row in zip(cols,records):
+            with col:
+                card(row["Component"].upper(),f"{row['Average loss (MPa)']:.3f} MPa",
+                     f"{row['% of Pj']:.3f}% of total jacking force · area-weighted", "warn")
+        show_engineering_table(pd.DataFrame(records))
+        st.caption("Current representative engineering-review estimate. All percentages use the same jacking-force basis; negative values indicate stress gain.")
         ks=COMPONENT_VIEW[sub]
-        cols=["Tendon","Jack stage","Aps (mm²)"]+[k+" (MPa)" for k in ks]
+        fields=["Tendon","Jack stage","Aps (mm²)"]+[k+" (MPa)" for k in ks]
         if sub=="4.4 Elastic Shortening":
             st.metric("Jacking-only elastic shortening",f"{result['jacking_es_avg_mpa']:.3f} MPa")
-            cols+=["Jacking ES (MPa)"]
-        with st.expander("Tendon-by-tendon component trace"):
-            show_engineering_table(pd.DataFrame(result["tendons"])[cols])
+            st.caption("This jacking-only value is not added again to the net elastic component, which already includes self-weight and SDL response.")
+            fields+=["Jacking ES (MPa)"]
+        with st.expander("Tendon-by-tendon component trace",expanded=True):
+            show_engineering_table(pd.DataFrame(result["tendons"])[fields])
             if sub=="4.4 Elastic Shortening":
                 show_engineering_table(pd.DataFrame(result["jacking_stages"]))
+    else:
+        _show_segmental_result(result,detailed=False)
+        records=component_rows(result,sub)
+        show_engineering_table(pd.DataFrame(records))
+        st.caption("One current Section 4 loss ledger. All percentages use the same jacking-force basis; negative values indicate stress gain.")
     if sub in ("4.6 Effective Prestress","QA / Report Preview"):
         if sub=="4.6 Effective Prestress":
+            st.metric("Final force retention · Pe / Pj",f"{result['pe_kn']/result['pj_kn']:.5f}")
+            st.caption("Force retention is not the CSiBridge final SLS trial factor; the latter depends on the actual initial analysis basis.")
             recorded=saved_linear_sls_factor(D)
             if recorded:
                 card("SAVED CSI FINAL SLS TRIAL FACTOR",f"{recorded['factor']:.5f}","Confirmed trial basis only — verify actual model; apply to isolated PT load case, not Pj.", "warn")
@@ -10704,6 +10719,85 @@ def _render_shared_loss_view(result,sub):
         with st.expander("CSiBridge handoff, independent audit and calculation details",expanded=False):
             _show_segmental_result(result)
     st.caption(f"Mesh/time refinement difference: {result['convergence_loss_pct_points']:.4f} percentage points. Representative engineering-review estimate, not full staged-construction acceptance.")
+
+
+# Tab content is useful before calculation, even when common readiness fails.
+# Inputs shown here are read-only project values, not independent loss estimates.
+def _render_loss_tab_context(sub):
+    ps,m=D["prestress"],D["materials"]
+    def value(v,fmt,unit=""):
+        try:return format(float(v),fmt)+(" "+unit if unit else "") if np.isfinite(float(v)) else "—"
+        except (TypeError,ValueError,OverflowError):return "—"
+    contexts={
+        "4.1 General":("Shared loss calculation — setup and overview",
+            "Confirm the adopted tendon schedule and actual project inputs once. The single calculation produces the reconciled six-component loss ledger, release state and final effective prestress.",[]),
+        "4.2 Friction":("Friction loss — tendon path and coefficients",
+            "Review the adopted external tendon path, jack direction, physical deviators and friction coefficients. The current component result includes the modeled path friction; no separate preview result is adopted.",
+            [("Friction coefficient μ",ps.get("mu_external"),".4f","—","4.1 shared input"),
+             ("Wobble coefficient K",ps.get("wobble_external_per_m"),".6f","1/m","4.1 shared input"),
+             ("Nominal strand area",m.get("strand_area_mm2"),".2f","mm²","1.2 Materials · verify against CSI Aps")]),
+        "4.3 Anchor Set":("Anchor-set loss — seating and lock-off",
+            "Review the anchor-set displacement, the adopted one-end tendon path and jack/lock-off sequence. The reconciled anchor-set component follows the seating/friction interaction.",
+            [("Anchor set",ps.get("anchor_set_mm"),".3f","mm","4.1 shared input"),
+             ("Prestressing steel modulus Ep",m.get("Ep_mpa"),",.0f","MPa","1.2 Materials"),
+             ("Friction coefficient μ",ps.get("mu_external"),".4f","—","4.1 shared input")]),
+        "4.4 Elastic Shortening":("Elastic shortening — ordered stressing and release",
+            "The ledger distinguishes jacking-only shortening from net elastic response, including released self-weight and subsequent SDL. Confirm the actual simultaneous/ordered jacking stages.",
+            [("Concrete strength at stressing fci",m.get("fci_mpa"),".2f","MPa","1.2 Materials"),
+             ("Prestressing steel modulus Ep",m.get("Ep_mpa"),",.0f","MPa","1.2 Materials"),
+             ("Concrete modulus Ec",m.get("Ec_mpa"),",.0f","MPa","1.2 Materials · not the stage Eci estimate")]),
+        "4.5 Time-Dependent Losses":("Time-dependent loss — creep, shrinkage and relaxation",
+            "Review the actual construction and load dates, humidity, drying exposure and steel relaxation data. The three components come from the same time-step ledger, not independent approximations.",
+            [("Relative humidity",ps.get("RH_percent"),".1f","%","3.8 CR&SH"),
+             ("Final concrete age",ps.get("tf_days"),",.0f","days","3.8 CR&SH"),
+             ("Segment age at transport",ps.get("segment_age_at_transport_days"),".1f","days","4.1 shared input"),
+             ("Assembly duration",ps.get("span_assembly_duration_days"),".1f","days","4.1 shared input"),
+             ("1000 h relaxation at 70% fpu",m.get("relaxation_70_pct"),".2f","%","1.2 Materials · review supplier data"),
+             ("1000 h relaxation at 80% fpu",m.get("relaxation_80_pct"),".2f","%","1.2 Materials · review supplier data")]),
+        "4.6 Effective Prestress":("Final effective prestress — CSiBridge handoff",
+            "Review total loss relative to Pj, final fpe, Pe, force retention and the separate CSiBridge final SLS factor. No factor is adopted without the current audited loss ledger and the actual CSI analysis basis.",[]),
+        "QA / Report Preview":("Prestress loss QA — source and calculation audit",
+            "Inspect the current loss ledger, independent reconciliation and CSiBridge handoff evidence. Missing or stale results are not promoted to report values.",[]),
+    }
+    title,note,inputs=contexts[sub]
+    st.markdown("### "+title)
+    st.caption(note)
+    if inputs:
+        st.markdown("#### Current project inputs — read-only")
+        show_engineering_table(pd.DataFrame([{"Input":name,"Project value":value(v,fmt,unit),"Source":source}
+                                            for name,v,fmt,unit,source in inputs]))
+        st.caption("Project inputs are not evidence of a completed calculation. Change actual source values in their linked pages or the shared calculation setup.")
+
+
+def _render_loss_compact_readiness():
+    """Explain the actual source blocker in compact review pages without solving."""
+    try:
+        tl=D.get("tendon_layout",{})
+        model=tl.get("adopted_model") or {}
+        working=tl.get("model") or {}
+        basis=adopted_tendon_area_basis(D)
+        if not basis["ready"]:
+            st.warning("Tendon source: "+basis["note"]+" Review Section 2.4.")
+            return
+        if not working.get("valid") or tendon_model_fingerprint(working)!=tendon_model_fingerprint(model):
+            st.warning("Working and adopted tendon layouts differ. Review and adopt the correct Section 2.4 source.")
+            return
+        schedule=tl.get("actual_strand_schedule") or {}
+        _,problems=validate_schedule(model,schedule,D)
+        _,span_problems=source_span(D,model)
+        if problems:
+            st.warning("Strand / jack schedule requires confirmation: "+problems[0])
+            if not schedule.get("confirmed") or "material_basis" in schedule:
+                from core.workflow_inputs import linked_schedule
+                _,_,area_problems=linked_schedule(D,model,schedule)
+                if area_problems:
+                    st.caption(f"Material reconciliation: {area_problems[0]} ({len(area_problems)} mismatched tendon(s)). Review actual strand data; no automatic area change.")
+        if span_problems:
+            st.warning("FEA / tendon extent requires review: "+span_problems[0])
+        if not problems and not span_problems:
+            st.caption("Tendon source and schedule gates have passed. Confirm the shared calculation inputs and calculate.")
+    except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as exc:
+        st.warning("Shared source setup requires review: "+str(exc))
 
 
 def _render_shared_loss_sources(ps):
@@ -10728,6 +10822,29 @@ def _render_shared_loss_sources(ps):
 def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress") -> None:
     code_basis_card(sub+" — shared final-age calculation", "AASHTO LRFD 2020: 5.9.3, 5.9.3.4.1, 5.12.5.3.7, 5.4.2.3",
                     "Incremental stress history and strain compatibility, using adopted external tendon profiles and explicit construction inputs.")
+    _render_loss_tab_context(sub)
+    current=_segmental_current_result()
+    # The general page is the shared setup. Other tabs remain usable with
+    # missing inputs and expose the calculation setup only on request.
+    if sub!="4.1 General":
+        if current is None:
+            saved=D["prestress"].get("segmental_time_step_result")
+            st.info("STALE / UNVERIFIED — recalculate the shared loss ledger." if saved else "NOT CALCULATED — no current component or final loss result is available.")
+            _render_loss_compact_readiness()
+        a,b=st.columns([1,2])
+        with a:
+            st.button("Open 4.1 General setup",key="loss_open_general",
+                      on_click=_open_calculation_page,args=("4 Prestress Losses","4.1 General"))
+        with b:
+            show_setup=st.checkbox("Show shared calculation setup",key=f"loss_setup_{_project_widget_epoch()}_{sub}")
+        if not show_setup:
+            if current is not None:
+                if st.button("Calculate all prestress losses",type="primary",key="shared_loss_recalculate"):
+                    try:current=_calculate_shared_loss(D["prestress"]["segmental_time_step_inputs"])
+                    except (ValueError,TypeError,KeyError,ArithmeticError,np.linalg.LinAlgError) as exc:st.error(str(exc))
+                _render_shared_loss_view(current,sub)
+            return
+        st.markdown("### Shared calculation setup")
     model = D.get("tendon_layout", {}).get("adopted_model") or {}
     schedule = D.get("tendon_layout", {}).get("actual_strand_schedule") or {}
     area_basis = adopted_tendon_area_basis(D)
@@ -10774,7 +10891,7 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
     # A current verified ledger may be recalculated without re-entering its
     # already confirmed configuration. Reconfirm only when modifying the basis.
     result=_segmental_current_result()
-    edit=st.checkbox("Review / edit calculation inputs",value=not bool(result),key=f"loss_edit_{_project_widget_epoch()}_{bool(result)}")
+    edit=True if sub!="4.1 General" else st.checkbox("Review / edit calculation inputs",value=not bool(result),key=f"loss_edit_{_project_widget_epoch()}_{bool(result)}")
     if result and not edit:
         if st.button("Calculate all prestress losses",type="primary",key="shared_loss_recalculate"):
             try:result=_calculate_shared_loss(old)
@@ -10887,8 +11004,11 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
 def page_prestress_losses(sub: str) -> None:
     st.subheader(get_workspace("4 Prestress Losses")["title"])
     psloss_tab_labels = get_workspace("4 Prestress Losses")["subpages"]
-    if st.session_state.get("psloss_inline_subpage") not in psloss_tab_labels:
-        st.session_state.psloss_inline_subpage = sub if sub in psloss_tab_labels else psloss_tab_labels[0]
+    # Sidebar route is authoritative; either selector updates it before the rerun.
+    # Discard a valid-but-old inline selection after JSON load or workspace jump.
+    target = sub if sub in psloss_tab_labels else psloss_tab_labels[0]
+    if st.session_state.get("psloss_inline_subpage") != target:
+        st.session_state.psloss_inline_subpage = target
     selected_psloss_subpage = st.radio(
         "Prestress Losses subpage",
         psloss_tab_labels,

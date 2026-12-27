@@ -1,3 +1,14 @@
+# Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.2.HF1
+
+## Section 4 — Prestress loss navigation hotfix
+
+- Each Section 4 tab now displays its own inputs, review context and, when available, results from the same verified loss ledger. Missing data and stale results are indicated explicitly; the detailed common setup is available in 4.1 and optionally from component tabs.
+- Both sidebar and in-page selectors follow the same active route, including after project reload. Component navigation does not trigger a numerical calculation.
+- The supplied B2_SPAN1 JSON retains its original strand material area (139 mm²), all 16 imported tendon areas (3,360 mm² each) and normalized FEA force records. The linked schedule mismatch is explained and must be resolved using the actual strand specification; no automatic source correction or numerical result is claimed.
+- No loss equation, design calculation, JSON schema or source import contract has changed. See QA_SMARTWORKFLOW2_HF1.md for verification and limitations.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.2
 
 ## Decision dashboard — read-only current-project review
