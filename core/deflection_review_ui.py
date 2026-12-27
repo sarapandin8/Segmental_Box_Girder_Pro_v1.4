@@ -119,6 +119,8 @@ def render_deflection_review(p,sub,epoch):
     k=f"defl_{epoch}"
     st.warning("SAMPLED DISPLACEMENT REVIEW — not a time-dependent structural analysis or full railway serviceability check.")
     r,status=current(p)
+    from core.dashboard_review_ui import observe
+    observe(p,"deflection",r,status)
     if sub!="9.1 Criteria":
         if r:
             roles={"transfer","permanent","service"} if sub=="9.2 Camber" else {"live"} if sub=="9.3 Live Load Deflection" else None

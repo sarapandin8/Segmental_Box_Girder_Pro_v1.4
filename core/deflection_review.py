@@ -273,13 +273,22 @@ def save(p,c):
     p["deflection_review"]=rec
     return r
 
-def current(p):
+def confirmed_basis(p):
+    """Fingerprint gate only; does not evaluate the saved configuration."""
     rec=p.get("deflection_review")
-    if not rec:return None,"NOT EVALUATED — import and confirm displacement data"
+    if not rec:return None,'NOT EVALUATED — import and confirm displacement data'
     try:
         if rec["policy"]!=POLICY or rec["fingerprint"]!=digest({k:v for k,v in rec.items() if k!="fingerprint"}) or rec["context"]!=context(p) or rec["source_fingerprint"]!=digest(_sources(p)):
-            return None,"STALE — project or displacement source changed"
+            return None,'STALE — project or displacement source changed'
+        return rec["fingerprint"],"CONFIRMED BASIS"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'INVALID — reimport and confirm displacement data'
+
+
+def current(p):
+    token,state=confirmed_basis(p)
+    if token is None:return None,state
+    try:
+        rec=p.get("deflection_review")
         r=evaluate(p,rec["config"])
         return r,r["status"]
-    except (KeyError,TypeError,ValueError,ArithmeticError):
-        return None,"INVALID — reimport and confirm displacement data"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'INVALID — reimport and confirm displacement data'

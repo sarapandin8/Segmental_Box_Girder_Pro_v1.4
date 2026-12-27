@@ -310,12 +310,22 @@ def save(p,c):
     p[KEY]=dict(policy=POLICY,config=deepcopy(c),fingerprint=_fingerprint(p,c),config_hash=_hash(c))
     return r
 
-def current(p):
+def confirmed_basis(p):
+    """Fingerprint gate only; does not evaluate the saved configuration."""
     rec=p.get(KEY)
-    if not rec:return None,"NOT EVALUATED"
+    if not rec:return None,'NOT EVALUATED'
     try:
         if rec["policy"]!=POLICY or rec["config_hash"]!=_hash(rec["config"]) or rec["fingerprint"]!=_fingerprint(p,rec["config"]):
-            return None,"STALE — RECONFIRM INPUTS"
-        return evaluate(p,rec["config"]),"AUTOMATIC TRANSFER SCREEN CURRENT"
-    except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError,IndexError):
-        return None,"STALE / INVALID — REVIEW REQUIRED"
+            return None,'STALE — RECONFIRM INPUTS'
+        return _hash(rec),"CONFIRMED BASIS"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'
+
+
+def current(p):
+    token,state=confirmed_basis(p)
+    if token is None:return None,state
+    try:
+        rec=p.get(KEY)
+        r=evaluate(p,rec["config"])
+        return r,'AUTOMATIC TRANSFER SCREEN CURRENT'
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'

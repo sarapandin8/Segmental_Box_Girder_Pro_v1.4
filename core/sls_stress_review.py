@@ -271,12 +271,22 @@ def save_review(project,config):
                                   "config_fingerprint":_hash(config)}
     return r
 
-def current_review(project):
-    record=project.get("sls_elastic_review",{})
-    if not record:return None,"NOT EVALUATED"
+def confirmed_basis(project):
+    """Fingerprint gate only; does not evaluate the saved configuration."""
+    record=project.get("sls_elastic_review")
+    if not record:return None,'NOT EVALUATED'
     try:
         if record["policy"]!=POLICY or record["config_fingerprint"]!=_hash(record["config"]) or record["source_fingerprint"]!=source_fingerprint(project):
-            return None,"STALE — RECONFIRM SOURCES"
-        return evaluate(project,record["config"]),"SLS REVIEW CURRENT"
-    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
-        return None,"STALE / INVALID — REVIEW REQUIRED"
+            return None,'STALE — RECONFIRM SOURCES'
+        return _hash(record),"CONFIRMED BASIS"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'
+
+
+def current_review(project):
+    token,state=confirmed_basis(project)
+    if token is None:return None,state
+    try:
+        record=project.get("sls_elastic_review")
+        r=evaluate(project,record["config"])
+        return r,'SLS REVIEW CURRENT'
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'

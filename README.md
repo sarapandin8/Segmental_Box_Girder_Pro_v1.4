@@ -1,3 +1,16 @@
+# Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.2
+
+## Decision dashboard — read-only current-project review
+
+- Baseline: COMMERCIAL.SMARTWORKFLOW.1 (27 Dec 2026). No engineering equations, loss solvers, ULS/SLS resistance methods, project schema, or source import contracts changed.
+- Project Dashboard now groups six local review routes (P–M3, member shear/torsion, typical dry joint, SLS normal/principal tension, automatic transfer, sampled displacement) with direct analysis links, highest displayed local D/C, explicit source/criterion gaps, individual exceedances, input QA and a required-action list. Reference BG40 numbers are no longer mixed into the decision dashboard. This is not a complete design acceptance or global D/C.
+- Dashboard pages do not run design solvers. The previously stored member/joint records use their existing integrity checks. For the other four routes, the same source/config fingerprint checks are used without evaluating the configuration. A visit to the corresponding analysis page retains only detached display rows for the current session; no solver-result cache and no new persisted JSON fields are introduced.
+- After loading JSON, a saved current configuration without session display rows is shown as CONFIRMED BASIS — OPEN REVIEW. Open its analysis workspace to recover the results using the existing confirmed inputs. A source, material, geometry or configuration change invalidates affected display rows; JSON load epoch clears the entire display register. No stale D/C or approval is displayed. Review modes, report trace and existing calculation/report behavior remain intact.
+- Report / QA retains its existing source-verified regeneration behavior in this milestone; it is not converted to a session-only report or new persistence scheme. Full design verification, actual CSiBridge reanalysis and project-specific criteria remain required.
+- Version is a development QA checkpoint; do not use for construction without engineering validation. See QA_SMARTWORKFLOW2.md for tests and limitations.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.1
 
 ## Enter once, calculate from the current project

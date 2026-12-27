@@ -21,7 +21,7 @@ def test_m21_header_uses_safe_commercial_card():
 
 def test_dashboard_uses_professional_wording_without_chapter_prompt():
     src = _src()
-    assert "Reference baseline loaded" in src
+    assert "BG40 R10 is the reference demonstration only" in src
     assert "Calculation workflow" in src
     assert "Open / Calculate" in src
     assert "Baseline keyed" not in src
@@ -52,16 +52,15 @@ def test_m22_sidebar_readability_css_is_explicit():
 
 def test_m22_status_wording_distinguishes_baseline_and_app_results():
     src = _src()
-    assert "Baseline Ready" in src
-    assert "Baseline PASS" in src
-    assert "App PASS" in src or "app_status" in src
-    assert "Status wording separates R10 baseline readiness" in src
+    assert "No reference capacity or PASS is adopted as a current project result" in src
+    assert "Largest displayed local D/C" in src
+    assert "Current recorded member/joint results" in src
 
 
 def test_fea5a_dashboard_status_tracks_source_package_and_honest_downstream_state():
     src = _src()
-    assert "Source package ready" in src
-    assert "Complete and reconcile Section 5 sources" in src
+    assert 'package["status"]' in src
+    assert "Actual three-stage analysis exports and source reconciliation" in src
     assert "NOT YET CONNECTED" in src
     assert "source_package_gate" in src
 

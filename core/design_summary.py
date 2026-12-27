@@ -42,10 +42,11 @@ def _row(ch,check,status,detail,*,value=None,unit="",governing="—"):
 def _dc(ch,check,value,governing,coverage):
     return _row(ch,check,"EXCEEDS — REVIEW" if float(value)>1 else "WITHIN SCREEN ONLY",coverage,value=value,unit="D/C",governing=governing)
 
-def summarize_checks(reviews):
+def summarize_checks(reviews, *, selected=None):
     """No ranking of incompatible metrics, no artificial zero for unknown resistance."""
     rows=[]
     for key,ch,label in (("flexure","6","ULS P–M3"),("member","7","Member shear–torsion"),("joint","7","Typical joint / shear keys"),("sls","8","SLS normal stress"),("deflection","9","Live-load deflection")):
+        if selected is not None and key not in selected:continue
         record,state=reviews[key]
         if not record:
             rows.append(_row(ch,label,state,"No current reviewed result. Reconfirm and calculate in the indicated chapter."))
@@ -143,6 +144,19 @@ def summarize_checks(reviews):
 
     return rows
 
+def auto_transfer_rows(ar,astate,configured):
+    """Same release comparison for the decision dashboard and report."""
+    if ar:
+        gov=ar["governing"]
+        cov=f"Automatic B-region only; {ar['covered_m']:.3f}/{ar['span_m']:.3f} m; {len(ar['rows'])} intervals; independent of FEA."
+        return [_row("8","Automatic transfer web principal tension",ar["status"],cov,
+            value=gov["dc"] if gov["dc"] is not None else gov["principal_mpa"],unit="D/C" if gov["dc"] is not None else "MPa",
+            governing=f"x={gov['start_m']:.3f}–{gov['end_m']:.3f} m")]
+    if configured:
+        return [_row("8","Automatic transfer web principal tension",astate,"Reconfirm the current release ledger and reviewed B-region model.")]
+    return []
+
+
 def _connection(reviews, handoff, source_ok, factor):
     record=handoff.get("record") or {}
     att=record.get("reanalysis") or {}
@@ -221,17 +235,8 @@ def snapshot(project, *, issues=None):
         handoff["note"] if loss else "No report-verified loss result; do not promote recorded handoff to current."))
     linked=bool(loss and source_ok)
     checks=summarize_checks(reviews)
-    # Keep the independent release route separate: no promotion of an imported
-    # missing source to ready and no silent substitution for service results.
     ar,astate=current_auto_transfer(project)
-    if ar:
-        gov=ar["governing"]
-        cov=f"Automatic B-region only; {ar['covered_m']:.3f}/{ar['span_m']:.3f} m; {len(ar['rows'])} intervals; independent of FEA."
-        checks.append(_row("8","Automatic transfer web principal tension",ar["status"],cov,
-            value=gov["dc"] if gov["dc"] is not None else gov["principal_mpa"],unit="D/C" if gov["dc"] is not None else "MPa",
-            governing=f"x={gov['start_m']:.3f}–{gov['end_m']:.3f} m"))
-    elif project.get("auto_transfer_review"):
-        checks.append(_row("8","Automatic transfer web principal tension",astate,"Reconfirm the current release ledger and reviewed B-region model."))
+    checks.extend(auto_transfer_rows(ar,astate,bool(project.get("auto_transfer_review"))))
     return {"status":DRAFT,"reviews":reviews,"sources":sources,"checks":checks,"connections":_connection(reviews,handoff,linked,factor),
             "auto_transfer":(ar,astate),"uls_pair":pair,"recorded_run":_ref((handoff.get("record") or {}).get("reanalysis",{}).get("run_reference")) if linked and handoff["status"]=="REANALYSIS RECORDED" else "",
             "outstanding":["Full code applicability and actual load combinations; independent model/run and applied prestress verification.",

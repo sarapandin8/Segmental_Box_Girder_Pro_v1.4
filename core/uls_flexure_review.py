@@ -294,10 +294,22 @@ def save_review(project,cfg):
     project["uls_flexure_review"]={"policy":POLICY,"config":deepcopy(cfg),"source_fingerprint":r["source_fingerprint"],"config_fingerprint":_hash(cfg)}
     return r
 
-def current_review(project):
+def confirmed_basis(project):
+    """Fingerprint gate only; does not evaluate the saved configuration."""
     rec=project.get("uls_flexure_review")
-    if not rec:return None,"NOT EVALUATED"
+    if not rec:return None,'NOT EVALUATED'
     try:
-        if rec["policy"]!=POLICY or rec["config_fingerprint"]!=_hash(rec["config"]) or rec["source_fingerprint"]!=source_fingerprint(project):return None,"STALE — RECONFIRM SOURCES"
-        return evaluate(project,rec["config"]),"ULS P–M3 REVIEW CURRENT"
-    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):return None,"STALE / INVALID — REVIEW REQUIRED"
+        if rec["policy"]!=POLICY or rec["config_fingerprint"]!=_hash(rec["config"]) or rec["source_fingerprint"]!=source_fingerprint(project):
+            return None,'STALE — RECONFIRM SOURCES'
+        return _hash(rec),"CONFIRMED BASIS"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'
+
+
+def current_review(project):
+    token,state=confirmed_basis(project)
+    if token is None:return None,state
+    try:
+        rec=project.get("uls_flexure_review")
+        r=evaluate(project,rec["config"])
+        return r,'ULS P–M3 REVIEW CURRENT'
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'

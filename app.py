@@ -525,6 +525,7 @@ def _bump_project_widget_epoch_and_clear_stale_editors() -> None:
     ``section.coordinate_rows`` on the next rerun.
     """
     st.session_state.project_widget_epoch = int(st.session_state.get("project_widget_epoch", 0)) + 1
+    st.session_state.pop("_dashboard_display_rows", None)
     for key in list(st.session_state.keys()):
         if key in _PROJECT_LOAD_WIDGET_KEYS_TO_CLEAR or any(str(key).startswith(prefix) for prefix in _PROJECT_LOAD_WIDGET_PREFIXES_TO_CLEAR):
             try:
@@ -2259,161 +2260,96 @@ def _open_calculation_page(workspace,sub):
     if workspace=="4 Prestress Losses":st.session_state.psloss_inline_subpage=sub
 
 
-def _render_calculation_workflow():
-    """Next-action dashboard, not a global design PASS."""
+def _workflow_link(ws,sub,key,label="Open / Calculate"):
+    st.button(label,key=key,on_click=_open_calculation_page,args=(ws,sub))
+
+
+def _render_calculation_workflow(reg,loss,package):
+    """Navigation only; no analysis solver on the decision dashboard."""
     st.markdown("### Calculation workflow")
-    st.caption("Enter source data once in Sections 1–5. Open any calculation; a current confirmed basis requires only Calculate. Missing actual inputs remain explicit.")
-    loss=current_loss_result(D)
-    from core.transfer_auto import current as transfer_current
-    modules=[
-        ("4 Prestress Losses","4.1 General","Current final-age estimate" if loss else "Calculate / review loss sources","All six loss components, Section 2.4 schedule and current construction inputs"),
-        ("6 ULS Flexure","6.1 Basis",current_uls_review(D)[1],"Tendon-inclusive ULS forces and current fpe"),
-        ("7 ULS Shear / Torsion","7.1 Basis",current_member_review(D)[1],"Dedicated concrete-only ULS source and member scope"),
-        ("7 ULS Shear / Torsion","7.7 Conservative Joint Envelope",current_joint_review(D)[1],"Same dedicated ULS source, adopted shear-key drawing and actual joint bounds"),
-        ("8 SLS Stress","8.1 Basis",current_sls_review(D)[1],"Transfer / service concrete-only resultants and criteria"),
-        ("8 SLS Stress","8.2 Transfer",transfer_current(D)[1],"Automatic release ledger and reviewed B-regions"),
-        ("9 Deflection","9.1 Criteria",current_deflection_review(D)[1],"Mapped actual displacement results and railway criterion"),
-    ]
-    for i,(ws,sub,status,need) in enumerate(modules):
+    st.caption("Enter actual sources once. Open the relevant analysis workspace to calculate or review a confirmed basis.")
+    rows=[
+        ("4 Prestress Losses","4.1 General","CURRENT ESTIMATE — REVIEW ONLY" if loss else "NOT CURRENT / UNVERIFIED",
+         "Reconciled loss ledger, actual tendon schedule and construction inputs."),
+        ("5 FEA Results","5.1 Import / Data Hub",package["status"],
+         "Actual three-stage analysis exports and source reconciliation."),
+    ]+[(m["workspace"],m["subpage"],m["status"],m["action"]) for m in reg["modules"]]
+    for i,(ws,sub,status,action) in enumerate(rows):
         a,b,c=st.columns([1.3,2,1])
         a.write(sub)
-        b.markdown("**"+status+"**")
-        b.caption(need)
-        c.button("Open / Calculate",key=f"workflow_open_{i}",on_click=_open_calculation_page,args=(ws,sub))
+        b.write("**"+status+"**")
+        b.caption(action)
+        with c:_workflow_link(ws,sub,f"workflow_open_{i}")
+
+
+def _dashboard_required_actions(reg):
+    st.markdown("### Required actions")
+    if not reg["actions"]:
+        st.info("No exceedances or unassigned criteria in the displayed comparisons. Separate full-design scope and engineering approvals remain required.")
+        return
+    for item in reg["actions"]:
+        with st.container(border=True):
+            a,b=st.columns([3,1])
+            a.write("**"+item["Priority"]+" · "+item["Module"]+"**")
+            a.write(item["Issue"])
+            if item["Governing"]!="—":a.caption(item["Governing"])
+            a.caption(item["Action"])
+            if item["Count"]>1:a.caption(f"{item['Count']} comparisons require attention; see Governing Results.")
+            with b:_workflow_link(item["workspace"],item["subpage"],"dashboard_action_"+item["key"],"Open review")
+
+
+def _dashboard_result_table(reg):
+    st.markdown("### Governing reviewed comparisons")
+    st.caption("Current recorded member/joint results and session-local display rows from Sections 6–9. Blank values are not zero. D/C values are scoped comparisons, not a project-wide utilization.")
+    show_engineering_table(pd.DataFrame(design_summary_rows(reg["rows"])))
 
 
 def page_dashboard(sub: str) -> None:
-    issues, counts, workflow = active_qa()
-    snap = engineering_snapshot()
-    flex = D["uls_flexure"]
-    sls = D["sls_stress"]
-    df = D["deflection"]
+    from core.dashboard_review_ui import dashboard
+    from core.dashboard_review import is_exceeded
+    from core.report_losses import loss_data
+    issues=validate_project(D)
+    counts=issue_counts(issues)
+    reg=dashboard(D)
+    try:loss=loss_data(D)[0]
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):loss=None
+    imports=D.get("fea_results",{}).get("stage_imports",{})
+    package=source_package_gate(imports,str(D.get("project",{}).get("bridge_object","")))
     st.subheader("Project Dashboard")
-    if sub == "Overview":
-        c1, c2, c3, c4 = st.columns(4)
+    st.warning(reg["status"])
+    st.caption("Read-only dashboard · no design solver rerun. If a JSON stores only a confirmed calculation basis, open the relevant analysis workspace to restore its display rows; no repeated input is required.")
+    if sub=="Overview":
+        c1,c2,c3,c4=st.columns(4)
         with c1:
-            card("Reference Baseline", "BG40 R10 reference only", "Reference baseline loaded for review only; not a current-project design result.", "warn" if not _reference_design_preview() else "neutral")
+            card("Input QA","Blocked" if counts["ERROR"] else "Review required" if counts["WARNING"] else "Input checks only",
+                 f"{counts['ERROR']} error(s) · {counts['WARNING']} warning(s)","fail" if counts["ERROR"] else "warn")
         with c2:
-            qa = "Blocked" if counts["ERROR"] else ("Review" if counts["WARNING"] else "Ready")
-            mode = "fail" if counts["ERROR"] else ("warn" if counts["WARNING"] else "pass")
-            card("QA Gate", "QA Ready" if qa == "Ready" else qa, f"{counts['ERROR']} error(s), {counts['WARNING']} warning(s)", mode)
+            card("Prestress losses",f"{loss['loss_pct']:.2f}%" if loss else "Not current",
+                 "Current reconciled average loss · review only" if loss else "Open Section 4 to review actual inputs.","warn")
         with c3:
-            stage_imports = D.get("fea_results", {}).get("stage_imports", {})
-            imported_count = sum(bool(isinstance(stage_imports.get(stage), dict) and stage_imports[stage].get("valid")) for stage in ("uls", "transfer", "service"))
-            package_gate = source_package_gate(stage_imports, str(D.get("project", {}).get("bridge_object", "")))
-            station_gate = package_gate["station_consistency"]
-            downstream_status = str(D.get("fea_results", {}).get("downstream_connection", {}).get("status", "NOT YET CONNECTED"))
-            if package_gate["ready"]:
-                card("FEA Data", "Source package ready", f"Three stages validated · downstream {downstream_status.lower()}", "warn" if downstream_status != "CONNECTED" else "pass")
-            else:
-                card("FEA Data", f"{imported_count}/3 stages imported", "Complete and reconcile Section 5 sources.", "warn")
+            g=reg["governing"]
+            card("Largest displayed local D/C",f"{g['Value']:.3f}" if g else "Not available",
+                 escape(g["Check"]+" — "+g["Status"]) if g else "No current ratio available on dashboard.",
+                 "fail" if g and is_exceeded(g) else "warn")
         with c4:
-            card("Recommended Action", "Calculation workflow", "Open a module below to calculate or review the specific missing source.")
-
-        if not _reference_design_preview():
-            _render_calculation_workflow()
-            st.warning("DESIGN NOT EVALUATED AS A COMPLETE DESIGN — Sections 6–9 provide separately gated restricted reviews.")
-            c = st.columns(4)
-            for col, label, state in zip(c, ("ULS Flexure", "ULS Shear / Torsion", "SLS Stress", "Deflection"), (current_uls_review(D)[1],current_member_review(D)[1],current_sls_review(D)[1],current_deflection_review(D)[1])):
-                with col:
-                    card(label, state, "Restricted review only", "warn")
-        else:
-            st.markdown("### Governing engineering results")
-            g1, g2, g3, g4 = st.columns(4)
-            with g1:
-                card("ULS Flexure", f"Baseline DCR {flex['max_dcr']:.3f}", f"R10 baseline governing x ≈ {flex['governing_x_m']} m", "pass")
-            with g2:
-                check = snap["transverse_check"]
-                mode = "pass" if check["Status_governing"] == "PASS" else "fail"
-                card("ULS Shear / Torsion", f"App D/C {check['DCR_governing']:.3f}", f"{check['Status_governing']} from active inputs + R10 demand", mode)
-            with g3:
-                card("SLS Stress", baseline_status(sls["status"]), f"R10 baseline governing margin {sls['governing_margin_percent']:.1f}%", "pass")
-            with g4:
-                card("Deflection", app_status(df["status"]), f"LL utilization {df['ll_utilization_percent']:.1f}% of L/800", "pass")
-
-        st.markdown("### Report-driven workspace status")
-        workflow_lookup = {row["Workflow item"]: row for row in workflow}
-        status_map = {
-            "1 Criteria": (baseline_status(workflow_lookup.get("Materials", {"Status": "READY"})["Status"]), "baseline"),
-            "2 Bridge Geometry / Section Properties": (baseline_status(workflow_lookup.get("Geometry", {"Status": "READY"})["Status"]), "baseline"),
-            "3 Loads": (app_status("READY"), "app"),
-            "4 Prestress Losses": (baseline_status(workflow_lookup.get("Prestress Losses", {"Status": "READY"})["Status"]), "baseline"),
-            "5 FEA Results": (("Source Ready · Not Connected" if downstream_status != "CONNECTED" else "Connected") if package_gate["ready"] else "Import Pending", "app"),
-            "6 ULS Flexure": ("Baseline PASS", "baseline"),
-            "7 ULS Shear / Torsion": (app_status(snap["transverse_check"]["Status_governing"]), "app"),
-            "8 SLS Stress": (baseline_status(sls["status"]), "baseline"),
-            "9 Deflection": (app_status(df["status"]), "app"),
-        }
-        if not _reference_design_preview():
-            for label in ("6 ULS Flexure", "7 ULS Shear / Torsion", "8 SLS Stress", "9 Deflection"):
-                status_map[label] = ("Not evaluated", "baseline")
-            _,review_status=current_sls_review(D)
-            status_map["8 SLS Stress"]=(review_status,"app")
-            status_map["6 ULS Flexure"]=(current_uls_review(D)[1],"app")
-            status_map["7 ULS Shear / Torsion"]=(current_member_review(D)[1],"app")
-            status_map["9 Deflection"]=(current_deflection_review(D)[1],"app")
-        rows_html = []
-        for label in WORKSPACE_LABELS[1:-1]:
-            ws = get_workspace(label)
-            status, status_class = status_map.get(label, ("Baseline Ready", "baseline"))
-            subsections = " · ".join(ws["subpages"][:-1])
-            rows_html.append(
-                f'<div class="workflow-row"><div><div class="workflow-name">{label}</div><div class="workflow-sub">{ws["title"]}</div></div><div class="workflow-status {status_class}">{status}</div><div class="workflow-sub">{subsections}</div></div>'
-            )
-        st.markdown('<div class="workflow-table">' + ''.join(rows_html) + '</div>', unsafe_allow_html=True)
-        st.caption("Status wording separates R10 baseline readiness from checks calculated by the active app engine.")
-    elif sub == "Workflow Status":
-        st.dataframe(workflow_dataframe(workflow), use_container_width=True, hide_index=True)
-        with st.expander("Validation details", expanded=bool(counts["ERROR"] or counts["WARNING"])):
-            st.dataframe(issue_dataframe(issues), use_container_width=True, hide_index=True)
-    elif sub == "Governing Results":
-        if not _reference_design_preview():
-            st.warning("DESIGN NOT EVALUATED AS A COMPLETE DESIGN — Sections 6–9 provide separately gated restricted reviews.")
-            uls,uls_state=current_uls_review(D)
-            if uls:_render_uls_flexure_result(uls,key="dashboard_uls")
-            else:st.info(uls_state+" — ULS P–M3")
-            review,state=current_sls_review(D)
-            if review:_render_current_sls_result(review)
-            else:st.info(state)
-            dr,ds=current_deflection_review(D)
-            if dr:show_deflection_result(dr,details=False)
-            else:st.info(ds)
-            return
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            card("ULS Flexure", f"Baseline DCR {flex['max_dcr']:.3f}", f"R10 baseline governing x ≈ {flex['governing_x_m']} m", "pass")
-        with c2:
-            check = snap["transverse_check"]
-            mode = "pass" if check["Status_governing"] == "PASS" else "fail"
-            card("ULS Shear/Torsion", f"App D/C {check['DCR_governing']:.3f}", f"{check['Status_governing']} from active inputs + R10 demand", mode)
-        with c3:
-            card("SLS Stress", baseline_status(sls["status"]), f"R10 baseline governing margin {sls['governing_margin_percent']:.1f}%", "pass")
-        with c4:
-            card("Deflection", app_status(df["status"]), f"LL utilization {df['ll_utilization_percent']:.1f}%", "pass")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    ["6 ULS Flexure", "max DCR", flex["max_dcr"], "Baseline PASS"],
-                    ["7 ULS Shear/Torsion", "transverse D/C", snap["transverse_check"]["DCR_governing"], app_status(snap["transverse_check"]["Status_governing"])],
-                    ["8 SLS Stress", "governing margin (%)", sls["governing_margin_percent"], baseline_status(sls["status"])],
-                    ["9 Deflection", "LL utilization (%)", df["ll_utilization_percent"], app_status(df["status"])],
-                ],
-                columns=["Workspace", "Governing item", "Value", "Status"],
-            ),
-            use_container_width=True,
-            hide_index=True,
-        )
+            card("Local exceedances",str(reg["exceeds"]),"Displayed comparisons only; open each review.","fail" if reg["exceeds"] else "warn")
+        _dashboard_required_actions(reg)
+        _render_calculation_workflow(reg,loss,package)
+    elif sub=="Workflow Status":
+        _render_calculation_workflow(reg,loss,package)
+        st.markdown("### Input validation")
+        show_engineering_table(issue_dataframe(issues))
+    elif sub=="Governing Results":
+        _dashboard_result_table(reg)
+        _dashboard_required_actions(reg)
     else:
-        st.markdown("### Report Readiness")
-        report_trace_table(
-            "Project report readiness",
-            [
-                ("1 Criteria", "BG40 R10 + app inputs", "Standards/materials/units structured", "READY"),
-                ("2 Bridge Geometry / Section Properties", "BG40 R10 + app inputs", "Geometry, analysis model and section properties structured", "READY"),
-                ("3 Loads", "User input + app calculations", "Dedicated FEA load input generator active", "READY"),
-                ("4–9 Design checks", "Existing M1 engine + R10 baselines", "Calculation cards and QA preview available", "IN PROGRESS"),
-            ],
-        )
+        st.markdown("### Report readiness")
+        st.info("Draft / engineering review required. Current calculation screens do not establish complete code acceptance.")
+        _dashboard_result_table(reg)
+        _dashboard_required_actions(reg)
+        _workflow_link("Report / QA","QA Summary","dashboard_report_qa","Open Report / QA")
+    if _reference_design_preview():
+        st.caption("BG40 R10 is the reference demonstration only. No reference capacity or PASS is adopted as a current project result.")
 
 
 def page_criteria_loads(sub: str) -> None:
@@ -12362,6 +12298,8 @@ def _render_uls_flexure_review(sub):
         st.warning(f"DESIGN NOT EVALUATED — {exc}")
         return
     result,status=current_uls_review(D)
+    from core.dashboard_review_ui import observe
+    observe(D,"flexure",result,status)
     if sub!="6.1 Basis":
         if not result:st.info(status+" — complete 6.1 Basis to calculate.")
         else:_render_uls_flexure_result(result,chart=sub=="6.3 Span Results",key="uls_"+sub+"_"+str(_project_widget_epoch()))
@@ -12389,6 +12327,7 @@ def _render_uls_flexure_review(sub):
     if st.button("Calculate and save ULS P–M3 review",key=key+"_calc",disabled=bool(missing),type="primary"):
         try:
             result=save_uls_review(D,cfg)
+            observe(D,"flexure",result,"ULS P–M3 REVIEW CURRENT")
             status="ULS P–M3 REVIEW CURRENT"
             st.success("Section 6 review saved. See 6.2 Capacity and 6.3 Span Results; save Project JSON to retain.")
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:st.error(str(exc))
@@ -12577,6 +12516,8 @@ def _render_sls_source_review(sub):
         return
     st.caption(f"Actual section-cut extent {L:.3f} m, {total} distinct Before/After cuts. Nominal bearing span is not substituted.")
     result,status=current_sls_review(D)
+    from core.dashboard_review_ui import observe
+    observe(D,"sls",result,status)
     if sub!="8.1 Basis":
         if not result:
             st.info(status+" — go to 8.1 Basis to confirm model and calculate.")
@@ -12722,6 +12663,7 @@ def _render_sls_source_review(sub):
     if st.button("Calculate and save SLS normal stress review",key=key+"_calc",type="primary",disabled=not conf):
         try:
             result=save_sls_review(D,dict(confirmed=conf,**review_inputs))
+            observe(D,"sls",result,"SLS REVIEW CURRENT")
             status="SLS REVIEW CURRENT"
             st.success("Section 8 review saved. Use 8.2 / 8.3 for results; save Project JSON to retain the inputs.")
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:st.error(str(exc))

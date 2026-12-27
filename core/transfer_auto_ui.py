@@ -9,6 +9,8 @@ def render(project,epoch):
     st.markdown("### Automatic transfer — web principal tension")
     st.caption("Optional calculation from the current Section 4.6 release ledger; no new CSiBridge export. It does not replace or edit imported forces.")
     result,status=current(project)
+    from core.dashboard_review_ui import observe
+    observe(project,"auto",result,status)
     try:
         loss,cfg,basis,g,model,q=_inputs(project)
     except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError) as e:
@@ -59,6 +61,7 @@ def render(project,epoch):
                     result=save(project,dict(confirmed=conf,reference=ref,ranges=ranges,tmin_mm=t,transverse_mpa=sy,other_tau_mpa=extra,
                         limit_source=route,normal_weight_confirmed=nw,limit_mpa=lim,limit_reference=lref,compare_case=compare_case,compare_confirmed=compare_confirmed))
                     status="AUTOMATIC TRANSFER SCREEN CURRENT"
+                    observe(project,"auto",result,status)
                     st.success("Automatic release calculation saved separately from imported results.")
                 except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as e:st.error(str(e))
     st.caption("Saved result: "+status)
