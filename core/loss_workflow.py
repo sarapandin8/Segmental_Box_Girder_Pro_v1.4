@@ -44,3 +44,33 @@ def component_rows(result,sub):
     rows=[{"Component":LABELS[k],"Average loss (MPa)":result["components"][k],
            "% of Pj":100*result["components"][k]/result["fpj_mpa"]} for k in keys]
     return rows
+
+
+def calculate_with_schedule(project,cfg,schedule,*,nominal_area_mm2=None):
+    """One explicit calculation action adopts a reviewed schedule atomically.
+
+    A new supplier area is optional and never inferred here. Validate/solve on
+    detached input, committing the schedule, area and result only on success.
+    """
+    from core.segmental_loss import validate_schedule
+    from core.workflow_inputs import inferred_nominal_area
+    proposed=deepcopy(project)
+    model=proposed["tendon_layout"]["adopted_model"]
+    if nominal_area_mm2 is not None:
+        # Only the explicitly selected parser-reconciled candidate can be
+        # entered here; all other actual material changes belong in 1.2.
+        if (nominal_area_mm2!=inferred_nominal_area(model) or
+                (schedule.get("material_basis") or {}).get("area_mm2")!=nominal_area_mm2):
+            raise ValueError("Selected nominal strand area does not reconcile with imported areas.")
+        proposed["materials"]["strand_area_mm2"]=float(nominal_area_mm2)
+    _,issues=validate_schedule(model,schedule,proposed)
+    if issues:
+        raise ValueError("Actual tendon schedule: "+"; ".join(issues))
+    proposed["tendon_layout"]["actual_strand_schedule"]=deepcopy(schedule)
+    result=calculate(proposed,cfg)
+    if nominal_area_mm2 is not None:
+        project["materials"]["strand_area_mm2"]=proposed["materials"]["strand_area_mm2"]
+    project["tendon_layout"]["actual_strand_schedule"]=proposed["tendon_layout"]["actual_strand_schedule"]
+    for key in ("segmental_time_step_inputs","segmental_time_step_result"):
+        project["prestress"][key]=proposed["prestress"][key]
+    return result

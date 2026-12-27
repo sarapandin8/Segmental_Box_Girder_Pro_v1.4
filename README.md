@@ -1,3 +1,15 @@
+# Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.3
+
+## Section 4 — One calculation action and final SLS handoff
+
+- 4.1 General now leads with **CSI FINAL SLS TRIAL FACTOR** (current recorded trial or automatically computed app proxy), final age, net loss and separate Pe/Pj; a missing/stale loss ledger cannot expose a numerical factor. The app proxy is not an actual CSiBridge calibration.
+- At first calculation choose the actual linked or manual strand schedule and stressing arrangement, review the linked physical inputs and construction dates, then press **Calculate all prestress losses** once. No separate Section 4 schedule save or review checkbox. Previously saved current schedules/configurations are reused; advanced overrides still require their engineering reference. Source/geometry/extent and numerical audit gates remain.
+- Where all imported tendon areas reconcile at the parser-inferred nominal area, the user may explicitly select that area as the actual supplier basis; the schedule and material correction are adopted only after a successful audited calculation. No automatic material correction, source area or Pj rewrite. Manual/mixed sizes and editable individual stages remain available.
+- The compact CSiBridge handoff example shows the isolated initial PT case scaled in a final PT-only Linear Add combination (e.g. PS_Box Total_at 27000) and applied once at 1.0 in Final SLS, with separate DEAD/SDL. Use actual case names and applicable permanent load factors. Keep original Pj; do not apply the factor to transfer, ULS or native/manual duplicated time-dependent losses. Verify actual initial losses and reanalysed response.
+- No changes to engineering equations, result schema, source import contracts or project persistence format. Optional actual CSI evidence/recording remains available in 4.6 / QA. See QA_SMARTWORKFLOW3.md.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.2.HF1
 
 ## Section 4 — Prestress loss navigation hotfix
