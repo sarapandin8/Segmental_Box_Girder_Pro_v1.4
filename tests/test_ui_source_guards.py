@@ -1293,7 +1293,7 @@ def test_fea5c1_transfer_signed_governing_ui_semantics_are_explicit():
     assert '"Signed governing value", "Absolute magnitude"' in src
     assert '"transfer_governing": "Governing M3 (Mx)"' in figures_src
     assert 'name=meta["transfer_governing"]' in figures_src
-    assert 'text=meta["transfer_governing"]' in figures_src
+    assert "text=f\"{meta['transfer_governing']} = {governing['value']:,.2f} {meta['unit']}\"" in figures_src
 
 
 def test_fea5d1_final_service_component_review_is_primary_and_source_safe():

@@ -72,16 +72,8 @@ def render(project,epoch):
     c.metric("Reviewed length",f"{result['covered_m']:.3f} / {L:.3f} m")
     st.write(result["status"]+f" · governing interval {gov['start_m']:.3f}–{gov['end_m']:.3f} m")
     rows=result["rows"]
-    fig=go.Figure()
-    for region in sorted({v["region"] for v in rows}):
-        rr=[v for v in rows if v["region"]==region]
-        # Show each closed interval bound; never connect across excluded zones.
-        xx=[x for v in rr for x in (v["start_m"],v["end_m"],None)]
-        yy=[y for v in rr for y in (v["principal_mpa"],v["principal_mpa"],None)]
-        fig.add_trace(go.Scatter(x=xx,y=yy,mode="lines",name=f"Region {region}",connectgaps=False))
-    if result["limit_mpa"] is not None:fig.add_hline(y=result["limit_mpa"],line_dash="dash",line_color="#D97706")
-    fig.update_layout(height=340,xaxis_title="Station (m)",yaxis_title="Principal tension bound (MPa)")
-    st.plotly_chart(fig,use_container_width=True,key=key+"_chart")
+    from visualization.report_span_figures import auto_chart, show as show_report_span
+    show_report_span(auto_chart(result),key+"_chart","Separate interval bounds; excluded zones are blank, not zero stress.")
     frame=pd.DataFrame([{k:v for k,v in a.items() if k!="tendon_trace"} for a in rows])
     with st.expander("Governing interval resultant and tendon traces"):
         st.dataframe(pd.DataFrame([{"Component":k,"Value":v} for k,v in gov.items() if k!="tendon_trace"]),hide_index=True)

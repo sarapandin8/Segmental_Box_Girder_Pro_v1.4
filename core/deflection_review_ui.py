@@ -9,26 +9,9 @@ def summary_rows(r):
     return [{"Case":z["case"],"Role":ROLES[z["role"]],"Downward max (mm)":z["down_mm"],"Upward max (mm)":z["up_mm"],"Down x (m)":z["governing_down"]["x_m"] if z["down_mm"]>0 else None,"Up x (m)":z["governing_up"]["x_m"] if z["up_mm"]>0 else None,"Sample count":len(z["rows"]),"LL D/C":z["dc"]} for z in r["results"]]
 
 def _chart(z,r):
-    rows=z["rows"];x=[a["x_m"] for a in rows];lo=[a["review_lo_mm"] for a in rows];hi=[a["review_hi_mm"] for a in rows]
-    fig=go.Figure()
-    fig.add_scatter(x=x,y=lo,mode="lines+markers",name="Lower bound",line=dict(color="#174a9c",width=1.5),marker=dict(size=4),customdata=[a["lo_row"] for a in rows],hovertemplate="Station %{x:.4f} m<br>%{y:.3f} mm<br>Response row %{customdata}<extra></extra>")
-    if lo!=hi:
-        fig.add_scatter(x=x,y=hi,mode="lines+markers",name="Upper bound",fill="tonexty",fillcolor="rgba(185,229,241,.65)",line=dict(color="#174a9c",width=1.5),marker=dict(size=4),customdata=[a["hi_row"] for a in rows],hovertemplate="Station %{x:.4f} m<br>%{y:.3f} mm<br>Response row %{customdata}<extra></extra>")
-    if r["config"]["basis"]=="chord":
-        for kind in ("lo","hi"):
-            raw=[a[kind+"_mm"] for a in rows]
-            if kind=="hi" and raw==[a["lo_mm"] for a in rows]:continue
-            fig.add_scatter(x=x,y=raw,mode="lines",name="Raw "+("minimum" if kind=="lo" else "maximum"),visible="legendonly",line=dict(color="#777",dash="dot",width=1))
-    fig.add_hline(y=0,line_color="#444",line_width=1)
-    if z["role"]=="live":
-        fig.add_hline(y=-r["limit_mm"],line_color="#df8331",line_dash="dash",annotation_text="Downward limit")
-        if r["config"]["direction"]=="absolute":fig.add_hline(y=r["limit_mm"],line_color="#df8331",line_dash="dash",annotation_text="Upward limit")
-    else:
-        for a in r.get("stage_comparisons",[]):
-            if (a["role"],a["case"])==(z["role"],z["case"]) and a["limit_mm"] is not None:
-                fig.add_hline(y=a["limit_mm"]*(1 if a["direction"]=="up" else -1),line_color="#df8331",line_dash="dash",annotation_text=a["direction"].title()+"ward stage limit")
-    fig.update_layout(template="plotly_white",height=365,margin=dict(l=65,r=25,t=35,b=55),xaxis_title="Station from confirmed origin (m)",yaxis_title="Vertical displacement (mm; up +)",legend=dict(orientation="h",y=1.1))
-    st.plotly_chart(fig,use_container_width=True,key="defl_plot_"+digest([z["role"],z["case"]])[:16])
+    from visualization.report_span_figures import deflection_chart, show as show_report_span
+    show_report_span(deflection_chart(z,r),"defl_plot_"+digest([z["role"],z["case"]])[:16],
+        "Actual displacement samples; cyan is the min/max bound, not a simultaneous deformation shape. Limits appear only for the applicable entered criterion.")
 
 def show_result(r,roles=None,details=True):
     st.subheader(r["status"])

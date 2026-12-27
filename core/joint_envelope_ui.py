@@ -30,13 +30,9 @@ def show_result(record):
     st.markdown("#### Global envelope verification")
     st.caption(f"{a['case_cut_checks']:,} case/cut groups · {a['corner_checks']:,} component corners. Global demand remains the adopted screen; per-cut values are diagnostics only.")
     st.write(f"Largest local bound {g['bound_kn']:,.2f} kN at {g['case']}, x={g['x_m']:.4f} m, cut {g['cut']} {g['side']}; global reserve {a['global_margin_kn']:,.2f} kN.")
-    import plotly.graph_objects as go
+    from visualization.report_span_figures import joint_chart, contact_chart, show as show_report_span
     case=st.selectbox("Joint demand plot case",[None]+sorted({z["case"] for z in a["rows"]}),format_func=lambda x:"Per-cut envelope across cases" if x is None else x,key="joint_audit_case")
-    vals=ordered_rows(a["rows"],["bound_kn"],case)
-    fig=go.Figure(go.Scatter(x=[z["x_m"] for z in vals],y=[z["bound_kn"] for z in vals],mode="lines+markers",name="Local diagnostic bound",customdata=[[z["cut"],z["side"]] for z in vals],hovertemplate="x=%{x:.4f} m · cut %{customdata[0]} %{customdata[1]}<br>%{y:.2f} kN<extra></extra>"))
-    fig.add_hline(y=r["demand_kn"],line_dash="dash",line_color="#b76a29",annotation_text="Adopted global bound")
-    fig.update_layout(xaxis_title="Station (m)",yaxis_title="Required force per web (kN)",height=320,margin=dict(t=30,b=40,l=40,r=10))
-    st.plotly_chart(fig,use_container_width=True,key="joint_bound_chart")
+    show_report_span(joint_chart(r,case),"joint_bound_chart","Local bounds are diagnostics; adopted global bound retains independent maxima.")
     st.download_button("Download local joint bounds (CSV)",pd.DataFrame(a["rows"]).to_csv(index=False).encode("utf-8-sig"),"joint_demand_diagnostic.csv","text/csv")
     for key,label in (("contact","ULS"),("transfer_contact","Transfer"),("service_contact","Final service")):
         cr=r.get(key)
@@ -53,7 +49,7 @@ def show_result(record):
         st.caption(f"Independent contact arithmetic: {qa['vertex_corner_checks']:,} vertex/corner checks · maximum difference {qa['max_difference_mpa']:.2e} MPa. Not nonlinear contact analysis.")
         table(cr["case_summary"])
         st.caption("Governing minimum: "+str({k:cr["min_governing"][k] for k in ("case","x_m","cut","side","mode")}))
-        st.line_chart(pd.DataFrame(cr["per_cut"])[["x_m","min_mpa","max_mpa"]].set_index("x_m"))
+        show_report_span(contact_chart(cr),"joint_contact_"+key,"Compression-positive gross-section bounds and entered limits. Not nonlinear contact analysis.")
     if r["resistance"]:
         t=r["resistance"]
         table([{"Web":side.title(),"Factored comparison resistance (kN)":t[side+"_kn"],"D/C":t[side+"_dc"]} for side in ("left","right")])

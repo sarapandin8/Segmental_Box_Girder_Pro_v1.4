@@ -15,6 +15,7 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 
+from visualization.report_span_figures import BLUE, FILL
 from visualization.figure_system import (
     ENGINEERING_FIGURE_COLORS,
     apply_engineering_figure_layout,
@@ -223,8 +224,8 @@ def _component_envelope_figure(
             y=frame["Upper"],
             mode="lines+markers",
             name=meta["upper"],
-            line=dict(color="#1f77b4", width=2.5),
-            marker=dict(size=5, color="#1f77b4"),
+            line=dict(color=BLUE, width=2.5),
+            marker=dict(size=5, color=BLUE),
             customdata=upper_custom,
             hovertemplate=(
                 f"<b>{meta['upper']} · {meta['title']}</b><br>"
@@ -241,8 +242,9 @@ def _component_envelope_figure(
             y=frame["Lower"],
             mode="lines+markers",
             name=meta["lower"],
-            line=dict(color="#ff2b2b", width=2.5, dash="dash"),
-            marker=dict(size=5, color="#ff2b2b", symbol="circle-open"),
+            line=dict(color=BLUE, width=2.5, dash="solid"),
+            marker=dict(size=5, color=BLUE, symbol="diamond"),
+            fill="tonexty", fillcolor=FILL, connectgaps=False,
             customdata=lower_custom,
             hovertemplate=(
                 f"<b>{meta['lower']} · {meta['title']}</b><br>"
@@ -263,6 +265,7 @@ def _component_envelope_figure(
                 mode="markers",
                 name=meta["governing"],
                 marker=dict(size=10, color="#111111", symbol="circle"),
+                cliponaxis=False,
                 customdata=[[
                     governing["sect_cut_num"],
                     governing["loc_type"],
@@ -290,7 +293,7 @@ def _component_envelope_figure(
         fig.add_annotation(
             x=governing["distance_m"],
             y=governing["value"],
-            text=meta["governing"],
+            text=f"{meta['governing']} = {governing['value']:,.2f} {meta['unit']}",
             showarrow=True,
             arrowhead=2,
             ax=annotation_ax,
@@ -319,12 +322,13 @@ def _component_envelope_figure(
         margin=dict(l=72, r=34, t=84, b=112),
     )
     fig.update_layout(
-        title=dict(text=title, x=0.5, xanchor="center", y=0.97, yanchor="top"),
+        title=dict(text=title, x=0.5, xanchor="center", y=0.94, yanchor="top"),
         hovermode="closest",
         legend=dict(
             orientation="h",
+            traceorder="normal",
             yanchor="top",
-            y=-0.20,
+            y=-0.18,
             xanchor="center",
             x=0.5,
             font=dict(size=11),
@@ -337,6 +341,8 @@ def _component_envelope_figure(
         range=[float(frame["Distance"].min()), float(frame["Distance"].max())],
         tickformat=".3~f",
     )
+    fig.update_yaxes(zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb",tickformat=",~g")
+    fig.update_xaxes(gridcolor="#e0e5eb")
     return fig
 
 
@@ -466,8 +472,8 @@ def transfer_component_figure(
             y=frame["Value"],
             mode="lines+markers",
             name=meta["title"],
-            line=dict(color="#1f77b4", width=2.5),
-            marker=dict(size=5, color="#1f77b4"),
+            line=dict(color=BLUE, width=2.5),
+            marker=dict(size=5, color=BLUE),
             customdata=customdata,
             hovertemplate=(
                 f"<b>Transfer Stage · {meta['title']}</b><br>"
@@ -494,6 +500,7 @@ def transfer_component_figure(
                 mode="markers",
                 name=meta["transfer_governing"],
                 marker=dict(size=10, color="#111111", symbol="circle"),
+                cliponaxis=False,
                 customdata=[[governing["sect_cut_num"], governing["loc_type"], governing["output_case"], governing["source_row"], vector["P"], vector["V2"], vector["T"], vector["M3"]]],
                 hovertemplate=(
                     f"<b>{meta['transfer_governing']}</b><br>"
@@ -522,7 +529,7 @@ def transfer_component_figure(
         fig.add_annotation(
             x=governing["distance_m"],
             y=governing["value"],
-            text=meta["transfer_governing"],
+            text=f"{meta['transfer_governing']} = {governing['value']:,.2f} {meta['unit']}",
             showarrow=True,
             arrowhead=2,
             ax=annotation_ax,
@@ -551,12 +558,13 @@ def transfer_component_figure(
         margin=dict(l=72, r=34, t=84, b=112),
     )
     fig.update_layout(
-        title=dict(text=title, x=0.5, xanchor="center", y=0.97, yanchor="top"),
+        title=dict(text=title, x=0.5, xanchor="center", y=0.94, yanchor="top"),
         hovermode="closest",
         legend=dict(
             orientation="h",
+            traceorder="normal",
             yanchor="top",
-            y=-0.20,
+            y=-0.18,
             xanchor="center",
             x=0.5,
             font=dict(size=11),
@@ -569,6 +577,8 @@ def transfer_component_figure(
         range=[float(frame["Distance"].min()), float(frame["Distance"].max())],
         tickformat=".3~f",
     )
+    fig.update_yaxes(zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb",tickformat=",~g")
+    fig.update_xaxes(gridcolor="#e0e5eb")
     return fig
 
 

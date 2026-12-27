@@ -1,3 +1,28 @@
+# Segmental Box Girder Pro — COMMERCIAL.BG40.FIGURES.1
+
+## Analysis and design graphs — BG40 R10 figure standard
+
+- The user-supplied `BG40_Final_Complete_R10.docx` Chapters 5–9 is the visual reference. Dark-blue bounds, translucent cyan Min–Max envelopes, orange dashed resistance/criterion lines, black zero and governing markers, engineering axis units, full cut ordering and shared Plotly figure cards are applied to the reviewed analysis/design charts.
+- 5: P, V2, T, M3 source result diagrams with signed independent scalar envelopes. 6.3: the default signed Both view shows actual selected-case M3 Min/Max transformed by the confirmed compression-face sign convention and the previously evaluated directional Mr bounds; directional magnitude views remain. D/C limit 1.0 and cut-level status remain explicit.
+- 7: shear/torsion limited checks, required transverse steel and extra longitudinal Al, local joint force and contact bounds. 8: separately plotted top and bottom fiber normal stress at transfer and final service, available case-specific limits, and the existing principal tension upper-bound calculation. 9: signed sampled displacement envelopes and actual adopted stage/live-load limits. Section 4's main prestress-loss curve uses the same theme.
+- Word figures use the same source-backed traces and colors in compact layouts, with a separate Al graph. The report can gain space/pages from the added plot. Shared Interactive review, Report preview and PNG download are retained.
+- AASHTO LRFD 2020 remains governing; the reference report's different project numbers, 2014 criteria and proprietary application window are not reused. No engineering calculation, project schema, import contract, or original data change. Missing/unevaluated data, differing load-case criteria and contextual scope remain explicit. Separate basic incremental load effects are not invented from an envelope-only import.
+- Keep existing JSON backup. Reopen in the new version and use actual verified source and design inputs. See QA_BG40_FIGURES1.md for verification and limitations.
+
+---
+
+# Segmental Box Girder Pro — COMMERCIAL.FLEXURE.UI.1
+
+## Section 6 — Commercial engineering figures and directional results
+
+- 6.3 opens with the governing strength case (unresolved cases first) and Both (signed); Top compression is plotted positive and Bottom negative by display convention, not the imported CSiBridge M3 sign. Top and Bottom separately use magnitudes.
+- Full span x-axis, common engineering canvas, blue demand, red dashed reviewed resistance bound, 1.0 D/C limit, governing demand and highest evaluated D/C markers, exact cut/side hover, aligned report-style title and legend, shared Interactive review / Report preview configuration, 1440 × 560 PNG.
+- A direction with no demand is N/A, not zero resistance or zero utilization. Open circles at the moment baseline identify N/A cuts; missing data are not joined across gaps. Unresolved resistance is distinguished from N/A; review interval and exact cut identities remain explicit, including Before/After at the same station.
+- Cut coverage, selected view status and governing trace are available on the results page. 6.1, 6.2 and QA retain the existing reviewed scope and numerical audit, with styled summary cards and a section resistance canvas. The CSV retains the solver's original result values.
+- This is a read-only presentation change. The restricted PT-only P–M3 review, AASHTO LRFD 2020 design basis, source imports, project schema, loss workflow and Word report calculation content are unchanged. The old source-only project JSON has no M2; the original ULS workbook with M2 is required for a valid current review. See QA_FLEXURE_UI1.md for verification and limitations.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.3
 
 ## Section 4 — One calculation action and final SLS handoff

@@ -1,0 +1,220 @@
+"""Read-only Section 6 span charts; never recalculate or invent resistance.
+
+Top compression is positive and bottom compression negative in the combined
+view, regardless of the confirmed CSI local M3 sign. Direction-specific views
+use magnitudes. Original cut identities, including Before/After at the same
+station, are preserved. Missing face and unresolved capacity are different.
+"""
+from __future__ import annotations
+
+import math
+from html import escape
+import plotly.graph_objects as go
+from core.flexure_figures import cut_order
+from visualization.figure_system import apply_engineering_figure_layout, ENGINEERING_FIGURE_COLORS
+
+from visualization.report_span_figures import BLUE, ORANGE, WARN, envelope
+
+DEMAND = BLUE
+BOTTOM_DC = "#0891b2"
+RESISTANCE = ORANGE
+GOVERNING = ENGINEERING_FIGURE_COLORS["ink"]
+MISSING = ENGINEERING_FIGURE_COLORS["muted"]
+LIMIT = RESISTANCE
+
+def _valid(value):
+    return value is not None and math.isfinite(float(value))
+
+def _key(r):
+    return r["Station (m)"], r["Cut"], r["Side"]
+
+def span_view(review, case, face="Both", source=None):
+    """Display-only projection, using actual result rows and complete cut keys."""
+    if face not in ("Both", "Top", "Bottom"):
+        raise ValueError("Invalid compression face.")
+    rows=[r for r in review["rows"] if r["Case"]==case]
+    if not rows:
+        raise ValueError("Selected strength case has no reviewed cuts.")
+    keys=sorted({_key(r) for r in rows}, key=cut_order)
+    faces=("Top","Bottom") if face=="Both" else (face,)
+    by={(r["Compression face"],_key(r)):r for r in rows}
+    selected=[by[(f,k)] for k in keys for f in faces if (f,k) in by]
+    applicable={_key(r) for r in selected}
+    valid=[r for r in selected if _valid(r["D/C"])]
+    unresolved=[r for r in selected if not _valid(r["D/C"])]
+    missing=[k for k in keys if k not in applicable]
+    bounds=None
+    if source is not None and face=="Both":
+        from core.uls_flexure_review import _components
+        groups={}
+        for r in source["records"]:
+            if r["OutputCase"]==case:
+                groups.setdefault((float(r["Distance"]),int(r["SectCutNum"]),r["LocType"]),[]).append(r)
+        sign=review["config"]["m3_sign"]
+        lo=[];hi=[];lc=[];hc=[]
+        for k in keys:
+            a,b,_=_components(groups[k])
+            if sign==-1:a,b=b,a
+            l,h=sign*float(a["M3"]),sign*float(b["M3"])
+            # Demand values must reconcile against the current directional review.
+            for f,v in (("Top",h),("Bottom",-l)):
+                q=by.get((f,k))
+                if v>=0 and (q is None or not math.isclose(q["Mu (kN·m)"],v,abs_tol=1e-8,rel_tol=1e-10)):
+                    raise ValueError("Signed M3 envelope does not reconcile with current directional review.")
+            lo.append(l);hi.append(h)
+            lc.append(f"Cut {k[1]} {k[2]} · Excel row {a['SourceRow']}")
+            hc.append(f"Cut {k[1]} {k[2]} · Excel row {b['SourceRow']}")
+        bounds=(lo,hi,lc,hc)
+    return dict(case=case, face=face, faces=faces, keys=keys, by=by, rows=selected, bounds=bounds,
+                applicable=len(applicable), missing=missing, valid=valid, unresolved=unresolved,
+                exceeds=[r for r in valid if r["D/C"]>1.0],
+                max_demand=max(selected,key=lambda r:r["Mu (kN·m)"],default=None),
+                max_dc=max(valid,key=lambda r:r["D/C"],default=None),
+                span_m=float(review["span_m"]), start_m=float(review["config"]["start_m"]),
+                end_m=float(review["config"]["end_m"]))
+
+def cut_table(view):
+    """All reviewed cuts, including explicit not-applicable face rows."""
+    out=[]
+    for k in view["keys"]:
+        for face in view["faces"]:
+            r=view["by"].get((face,k))
+            if r is not None:
+                out.append(r.copy())
+            elif view["face"]!="Both":
+                # Missing selected direction, not a zero capacity or zero D/C.
+                out.append({"Station (m)":k[0],"Cut":k[1],"Side":k[2],
+                            "Compression face":face,"Status":"NO DEMAND IN THIS DIRECTION — N/A"})
+    return out
+
+def _extent(fig, view):
+    L=view["span_m"]
+    fig.update_xaxes(range=[0,L],tickformat=".3~f",automargin=True)
+    # Only the selected review interval is covered by the solver.
+    for lo,hi in ((0.,view["start_m"]),(view["end_m"],L)):
+        if hi-lo>1e-8:
+            fig.add_vrect(x0=lo,x1=hi,fillcolor="rgba(100,116,139,0.10)",line_width=0,
+                          layer="below")
+    return fig
+
+def _sign(view, face):
+    return -1. if view["face"]=="Both" and face=="Bottom" else 1.
+
+def _arr(view, face, field):
+    return [view["by"][(face,k)][field] if (face,k) in view["by"] else None for k in view["keys"]]
+
+def _cd(view, face):
+    return [[k[1],k[2],face,
+             view["by"][(face,k)].get("Source mode","") if (face,k) in view["by"] else "",
+             view["by"][(face,k)].get("M3 Excel row","") if (face,k) in view["by"] else ""]
+             for k in view["keys"]]
+
+def _layout(fig, view, title, ylabel):
+    # Canvas provides semantic legend and caption; Plotly retains trace names
+    # for hover and PNG export. Keep the chart title and axes self-contained.
+    view_label="Both compression faces (signed)" if view["face"]=="Both" else f"{view['face']} compression"
+    subtitle=f"AASHTO LRFD 2020 · {escape(str(view['case']))} · {view_label}"
+    apply_engineering_figure_layout(fig,title=f"<b>{title}</b><br><span style='font-size:12px'>{subtitle}</span>",
+        x_title="Imported station from left end (m)",y_title=ylabel,height=560,
+        showlegend=True,subtle_grid=False,margin=dict(l=76,r=35,t=91,b=105))
+    fig.update_layout(title=dict(x=.5,xanchor="center",y=.94,yanchor="top"),
+                      legend=dict(orientation="h",yanchor="top",y=-.18,x=.5,xanchor="center",
+                                  bgcolor="rgba(255,255,255,.95)",bordercolor="rgba(148,163,184,.45)",borderwidth=1),
+                      hovermode="closest")
+    fig.update_yaxes(automargin=True,tickformat=",~g",zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb")
+    fig.update_xaxes(gridcolor="#e0e5eb")
+    _extent(fig,view)
+    return fig
+
+def _direction_label(view, prefix, face):
+    return f"{prefix} · {face}" if view["face"]=="Both" else prefix
+
+def _trace_marker(fig, view, r, field, name, color, symbol, *, signed=False):
+    val=r[field]*(_sign(view,r["Compression face"]) if signed else 1.)
+    fig.add_trace(go.Scatter(x=[r["Station (m)"]],y=[val],mode="markers",name=name,
+        marker=dict(size=10,symbol=symbol,color=color,line=dict(color="white",width=1)),
+        cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"]]],
+        hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression<br>%{y:,.3f}<extra>"+name+"</extra>"))
+    # Visible concise label, while the full exact cut trace remains in hover.
+    x=r["Station (m)"]
+    ax=45 if x<.14*view["span_m"] else -45 if x>.86*view["span_m"] else 0
+    ay=-24
+    if field=="Mu (kN·m)":
+        # Keep labels off the x axis when the demand is small relative to
+        # capacity (frequent for the bottom compression view near bearings).
+        scale=max((abs(q.get(f) or 0.) for q in view["rows"]
+                   for f in ("Mu (kN·m)","Mr bound (kN·m)")),default=0.)
+        if val>=0 and val>0.10*scale:ay=24
+    if field=="Mr bound (kN·m)" and val<0:ay=24
+    txt="Gov. Mu" if field=="Mu (kN·m)" else f"D/C {r['D/C']:.3f}"
+    fig.add_annotation(x=x,y=val,text=txt,showarrow=True,arrowhead=0,ax=ax,ay=ay,
+                       font=dict(size=11,color=color),bgcolor="rgba(255,255,255,.88)",
+                       borderpad=2,arrowcolor=color,arrowwidth=.8)
+    return val
+
+def moment_chart(view):
+    fig=go.Figure()
+    x=[k[0] for k in view["keys"]]
+    if view.get("bounds") is not None:
+        lo,hi,lc,hc=view["bounds"]
+        envelope(fig,x,lo,hi,names=("Mu envelope min","Mu envelope max"),lo_custom=lc,hi_custom=hc)
+    for face in view["faces"]:
+        sg=_sign(view,face)
+        for label,field,color,dash in (("Mu","Mu (kN·m)",DEMAND,"solid"),("Mr bound","Mr bound (kN·m)",RESISTANCE,"dash")):
+            if field=="Mu (kN·m)" and view.get("bounds") is not None:continue
+            raw=_arr(view,face,field)
+            if not any(_valid(v) for v in raw):continue
+            fig.add_trace(go.Scatter(x=x,y=[sg*v if _valid(v) else None for v in raw],
+                name=_direction_label(view,label,face),mode="lines+markers",connectgaps=False,cliponaxis=False,
+                line=dict(color=color,width=2.4,dash=dash),
+                marker=dict(size=5,symbol="circle" if face=="Top" else "diamond",color=color),
+                customdata=_cd(view,face),
+                hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression<br>%{y:,.1f} kN·m<br>%{customdata[3]} · M3 Excel row %{customdata[4]}<extra>%{fullData.name}</extra>"))
+    # A grey baseline marker is a visual N/A symbol, not a resistance value.
+    # Do not use it on the D/C chart where it could be misread as D/C = 0.
+    if view["missing"]:
+        keys=view["missing"]
+        fig.add_trace(go.Scatter(x=[k[0] for k in keys],y=[0.]*len(keys),mode="markers",
+            name="No demand · N/A",marker=dict(color=MISSING,symbol="circle-open",size=7,line=dict(width=1.4)),
+            cliponaxis=False,customdata=[[k[1],k[2]] for k in keys],
+            hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>No demand in this direction; Mr and D/C not evaluated<extra></extra>"))
+    if view["max_demand"]:
+        _trace_marker(fig,view,view["max_demand"],"Mu (kN·m)","Gov. demand",DEMAND,"diamond",signed=True)
+    if view["max_dc"]:
+        _trace_marker(fig,view,view["max_dc"],"Mr bound (kN·m)","Max evaluated D/C",GOVERNING,"circle",signed=True)
+    if view["unresolved"]:
+        rr=view["unresolved"]
+        fig.add_trace(go.Scatter(x=[r["Station (m)"] for r in rr],
+            y=[_sign(view,r["Compression face"])*r["Mu (kN·m)"] for r in rr],
+            mode="markers",name="Unresolved resistance",marker=dict(color=WARN,symbol="x",size=10),
+            cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"]] for r in rr],
+            hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} · no positive capacity in scope<extra></extra>"))
+    ylabel="Signed moment by compression face (kN·m)" if view["face"]=="Both" else "Moment magnitude (kN·m)"
+    _layout(fig,view,"ULS flexure — demand and resistance bound",ylabel)
+    if view["face"]!="Both":fig.update_yaxes(rangemode="tozero")
+    fig.add_hline(y=0,line_color="#303030",line_width=1)
+    return fig
+
+def utilization_chart(view):
+    fig=go.Figure();x=[k[0] for k in view["keys"]]
+    for face in view["faces"]:
+        raw=_arr(view,face,"D/C")
+        if not any(_valid(v) for v in raw):continue
+        color=BOTTOM_DC if face=="Bottom" and view["face"]=="Both" else DEMAND
+        fig.add_trace(go.Scatter(x=x,y=[v if _valid(v) else None for v in raw],
+            mode="lines+markers",name=_direction_label(view,"D/C",face),connectgaps=False,
+            line=dict(color=color,width=2.4),marker=dict(color=color,size=5,symbol="circle" if face=="Top" else "diamond"),
+            cliponaxis=False,customdata=_cd(view,face),
+            hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression<br>D/C = %{y:.3f}<extra></extra>"))
+    if view["valid"]:
+        fig.add_trace(go.Scatter(x=[0,view["span_m"]],y=[1.,1.],mode="lines",name="Limit = 1.0",
+            line=dict(color=LIMIT,width=2,dash="dash"),hoverinfo="skip"))
+        _trace_marker(fig,view,view["max_dc"],"D/C","Max evaluated D/C",GOVERNING,"circle")
+    else:
+        fig.add_annotation(x=.5,y=.5,xref="paper",yref="paper",showarrow=False,text="No evaluated D/C for this selection",
+                           font=dict(color=MISSING,size=15))
+    _layout(fig,view,"ULS flexure — utilization","Reviewed P–M3 D/C")
+    upper=max(1.15, max((r["D/C"] for r in view["valid"]),default=0.)*1.15)
+    fig.update_yaxes(range=[0,upper],tickformat=".2~f")
+    return fig
+

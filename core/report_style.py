@@ -34,9 +34,9 @@ def report_mode(doc):
 
 CONTENT_WIDTH = (11909 - 1440 - 1008) / 1440
 BLUE = "#19496e"
-ENVELOPE_BLUE = "#174a9c"
-ENVELOPE_FILL = "#b9e5f1"
-LIMIT_ORANGE = "#df8331"
+ENVELOPE_BLUE = "#173f91"
+ENVELOPE_FILL = "#87e9f5"
+LIMIT_ORANGE = "#c97825"
 
 
 def _color(value):

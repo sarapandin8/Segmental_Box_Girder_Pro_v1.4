@@ -19,18 +19,5 @@ def ordered_rows(rows,fields,case=None):
 
 
 def joint_bound_figure(result):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    f=Figure(figsize=(7,2.6),layout="constrained",dpi=210);FigureCanvasAgg(f);ax=f.subplots()
-    rows=ordered_rows(result["numeric_audit"]["rows"],["bound_kn"])
-    ax.plot([r["x_m"] for r in rows],[r["bound_kn"] for r in rows],color=ENVELOPE_BLUE,
-            label="Per-cut maximum across cases (diagnostic)",marker="o",ms=2,lw=.9)
-    ax.axhline(result["demand_kn"],color=LIMIT_ORANGE,label="Adopted global demand bound",ls="--",lw=1)
-    if result["resistance"]:
-        cap=min(result["resistance"][k] for k in ("left_kn","right_kn"))
-        ax.axhline(cap,color="#536e58",label="Lower web comparison resistance",ls=":",lw=1)
-    ax.set_ylim(bottom=0)
-    ax.set_title("Typical joint — required web force",fontsize=10)
-    response_axes(ax,"Force per web (kN)")
-    ax.legend(fontsize=7,loc="best")
-    out=BytesIO();f.savefig(out,format="png");out.seek(0);f.clear();return out
+    from visualization.report_span_figures import joint_chart, png
+    return png(joint_chart(result))

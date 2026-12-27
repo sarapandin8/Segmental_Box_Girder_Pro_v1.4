@@ -25,20 +25,13 @@ def show_result(rec, sub="7.1 Basis"):
     else:st.info("No current actual reinforcement comparison. Requirements only.")
     audit=r["numeric_audit"]
     st.caption(f"Numerical cross-check: {audit['case_cut_checks']:,} case/cut groups · {audit['corner_checks']:,} independent component corners · US customary conversion. Not a separate design model.")
-    import plotly.graph_objects as go
+    from visualization.report_span_figures import member_chart, show as show_report_span
     choices=[None]+sorted({row["case"] for row in r["rows"]})
     case=st.selectbox("Plot case",choices,format_func=lambda x:"Per-cut envelope across cases" if x is None else x,key="member_chart_case_"+sub)
-    fields=(("av_web_mm2_mm","Shear each web"),("at_mm2_mm","Torsion each wall"),("web_combined_mm2_mm","Combined each web")) if sub in ("7.3 Shear Check","7.4 Torsion Check","7.5 Reinforcement") else (("v_cap_dc","Concrete shear cap"),("dimension_dc","Combined dimensions"))
-    v=ordered_rows(r["rows"],[k for k,label in fields],case)
-    fig=go.Figure()
-    for field,label in fields:
-        fig.add_scatter(x=[q["x_m"] for q in v],y=[q[field] for q in v],mode="lines+markers",name=label,
-                        customdata=[[q["cut"],q["side"]] for q in v],hovertemplate="x=%{x:.4f} m · cut %{customdata[0]} %{customdata[1]}<br>%{y:.4f}<extra></extra>")
-    steel=fields[0][0]=="av_web_mm2_mm"
-    if not steel:fig.add_hline(y=1,line_dash="dash",line_color="#b76a29")
-    fig.update_layout(xaxis_title="Station (m)",yaxis_title="Required steel (mm²/mm)" if steel else "Demand / limit",height=350,legend=dict(orientation="h",y=1.1),margin=dict(l=40,r=10,t=50,b=40))
-    st.plotly_chart(fig,use_container_width=True,key="member_chart_"+sub)
-    st.caption("Actual imported cuts, including distinct Before/After identities. Lines guide the eye; no coincident component or between-cut state inferred.")
+    kinds=("dc","transverse","al") if sub in ("7.3 Shear Check","7.4 Torsion Check","7.5 Reinforcement") else ("dc","al")
+    for kind in kinds:
+        show_report_span(member_chart(r,kind,case,rec["config"]),f"member_chart_{sub}_{kind}",
+            "Actual imported cuts; per-cut maxima are independent (not coincident). Grey regions are outside the confirmed B-region. Lines guide the eye.")
     st.download_button("Download reviewed member rows (CSV)",pd.DataFrame(r["rows"]).to_csv(index=False).encode("utf-8-sig"),"member_shear_torsion_rows.csv","text/csv",key="member_csv_"+sub)
 
     with st.expander("Calculation scope and limitations"):

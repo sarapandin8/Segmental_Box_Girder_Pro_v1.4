@@ -200,7 +200,9 @@ def test_fea5b_component_review_frame_governing_point_and_chart_style():
     fig = uls_component_envelope_figure(payload, "M3", bridge_object="B2_SPAN1")
     assert len(fig.data) == 3
     assert fig.data[0].name == "M3 max"
-    assert fig.data[1].line.dash == "dash"
+    assert fig.data[1].line.dash == "solid"
+    assert fig.data[1].fill == "tonexty"
+    assert fig.data[0].line.color == fig.data[1].line.color
     assert fig.data[2].name == "Governing |M3| (Mx)"
     assert fig.layout.title.x == 0.5
     assert fig.layout.legend.y < 0
@@ -306,7 +308,7 @@ def test_fea5c1_transfer_negative_governing_value_stays_signed_in_chart_labels()
     assert fig.data[1].y[0] == -150.0
     assert fig.data[1].name == "Governing M3 (Mx)"
     assert "Governing M3 (Mx)" in fig.data[1].hovertemplate
-    assert fig.layout.annotations[0].text == "Governing M3 (Mx)"
+    assert fig.layout.annotations[0].text == "Governing M3 (Mx) = -150.00 kN·m"
     assert fig.layout.annotations[0].y == -150.0
     assert FORCE_COMPONENT_META["M3"]["transfer_metric"] == "GOVERNING M3 (Mx)"
     assert FORCE_COMPONENT_META["M3"]["metric"] == "GOVERNING |M3| (Mx)"
@@ -343,7 +345,9 @@ def test_fea5d_final_service_mixed_source_scalar_review_and_chart():
     fig = service_component_envelope_figure(payload, "M3", bridge_object="B2_SPAN1")
     assert len(fig.data) == 3
     assert fig.data[0].name == "M3 max"
-    assert fig.data[1].line.dash == "dash"
+    assert fig.data[1].line.dash == "solid"
+    assert fig.data[1].fill == "tonexty"
+    assert fig.data[0].line.color == fig.data[1].line.color
     assert fig.data[2].name == "Governing |M3| (Mx)"
     assert "Final Service SLS M3 (Mx) Envelope" in fig.layout.title.text
     assert "CSiBridge mixed-source scalar envelope" in fig.layout.title.text

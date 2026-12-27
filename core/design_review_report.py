@@ -94,58 +94,35 @@ def _factor_sheet(doc, factor):
 
 
 def _stress_figure(review, stage, face):
-    """Separate signed top/bottom envelopes from actual cut values."""
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from collections import defaultdict
-    fig=Figure(figsize=(7.0,2.75),layout="constrained",dpi=220)
-    FigureCanvasAgg(fig)
-    ax=fig.subplots()
-    bycut=defaultdict(list)
-    for row in review["rows"]:
-        if row["Stage"]==stage:bycut[(row["Station (m)"],row["Cut"],row["Side"])].append(row)
-    cuts=sorted(bycut,key=cut_order)
-    xx=[k[0] for k in cuts]
-    lo=[min(v[f"{face} min (MPa)"] for v in bycut[k]) for k in cuts]
-    hi=[max(v[f"{face} max (MPa)"] for v in bycut[k]) for k in cuts]
-    response_axes(ax,"Stress (MPa)")
-    ax.axhline(0,color="#303030",linewidth=1.0)
-    if xx:
-        ax.fill_between(xx,lo,hi,color=ENVELOPE_FILL,alpha=.8)
-        ax.plot(xx,lo,"o-",color=ENVELOPE_BLUE,markersize=2,linewidth=.95,label="Minimum")
-        ax.plot(xx,hi,"s-",color=ENVELOPE_BLUE,markersize=2,linewidth=.95,label="Maximum")
-        limits={(v["Compression limit (MPa)"],v["Tension limit (MPa)"]) for v in review["summaries"] if v["Stage"]==stage}
-        if len(limits)==1:
-            comp,tens=next(iter(limits))
-            for value,label in ((-comp if comp is not None else None,"Compression limit"),(tens,"Tension limit")):
-                if value is not None:ax.axhline(value,color=LIMIT_ORANGE,linestyle="--",linewidth=1,label=label)
-        ax.legend(fontsize=7.5,loc="best",frameon=False,ncol=2)
-    else:
-        ax.text(.5,.5,"No reviewed results",ha="center",va="center",transform=ax.transAxes)
-    ax.set_title(f"{'Transfer' if stage=='transfer' else 'Final service'} — {'full outer perimeter' if face=='Stress' else face.lower()+' extreme elevation'}",fontsize=10)
-    out=BytesIO();fig.savefig(out,format="png",dpi=220);out.seek(0);fig.clear();return out
+    from visualization.report_span_figures import stress_chart, png
+    return png(stress_chart(review,stage,face))
 
 def _flexure_figure(r):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
     from collections import defaultdict
-    fig=Figure(figsize=(7,3.7),layout="constrained",dpi=190);FigureCanvasAgg(fig)
-    axes=fig.subplots(1,2,sharey=True,sharex=True)
-    for ax,face in zip(axes,("Top","Bottom")):
+    from plotly.graph_objects import Figure
+    from visualization.report_span_figures import layout, line, limit, extrema, png, BLUE, SECOND
+    f=Figure()
+    keys=sorted({(row["Station (m)"],row["Cut"],row["Side"]) for row in r["rows"]},key=cut_order)
+    xx=[k[0] for k in keys]
+    all_values=[]
+    for face,color in (("Top",BLUE),("Bottom",SECOND)):
         groups=defaultdict(list)
         for row in r["rows"]:
             if row["Compression face"]==face:groups[(row["Station (m)"],row["Cut"],row["Side"])].append(row)
-        keys=sorted({(row["Station (m)"],row["Cut"],row["Side"]) for row in r["rows"]},key=cut_order);xs=[k[0] for k in keys]
-        ys=[max(x["D/C"] for x in groups[k]) if groups[k] and all(x["D/C"] is not None for x in groups[k]) else float("nan") for k in keys]
-        if groups and any(v==v for v in ys):ax.plot(xs,ys,"o-",markersize=2.5,linewidth=1,color=ENVELOPE_BLUE)
-        else:ax.text(.5,.5,"No finite reviewed D/C",ha="center",va="center",transform=ax.transAxes,fontsize=9)
-        ax.set_xlim(r["config"]["start_m"],r["config"]["end_m"])
-        ax.axhline(1,color=LIMIT_ORANGE,linestyle="--",linewidth=1)
-        ax.set_title(face+" compression",fontsize=10);response_axes(ax,"Maximum reviewed D/C" if face=="Top" else "")
-    axes[0].set_ylabel("Maximum reviewed D/C",fontsize=9)
-    b=BytesIO();fig.savefig(b,format="png");b.seek(0);return b
+        yy=[max(x["D/C"] for x in groups[k]) if groups[k] and all(x["D/C"] is not None for x in groups[k]) else None for k in keys]
+        if any(v is not None for v in yy):
+            line(f,xx,yy,face+" max D/C",color=color)
+            extrema(f,xx,yy,face+" max evaluated")
+            all_values.extend(v for v in yy if v is not None)
+    extent=[0,r["span_m"]]
+    if all_values:limit(f,extent,1.0,"D/C limit = 1.0")
+    else:f.add_annotation(x=.5,y=.5,xref="paper",yref="paper",text="No finite reviewed D/C",showarrow=False)
+    layout(f,"ULS flexure — maximum directional utilization","Reviewed P–M3 D/C",
+           subtitle="All selected strength cases",extent=extent,scope=[r["config"]["start_m"],r["config"]["end_m"]])
+    f.update_yaxes(range=[0,max(1.15,1.15*max(all_values,default=0))])
+    return png(f)
 
-def _add_flexure(doc,r,state):
+def _add_flexure(doc,r,state,source=None):
     chapter(doc,6)
     doc.add_heading("6.1 Major-axis flexure review",2)
     if not r:
@@ -178,9 +155,11 @@ def _add_flexure(doc,r,state):
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
     doc.add_paragraph("Figure 6.1. Maximum reviewed uniaxial D/C by actual cut and compression direction across selected cases. Gaps include unresolved capacity or absent direction. Connecting lines are not interpolated calculations.",style="Caption")
     row=max(r["rows"],key=lambda x:float("inf") if x["D/C"] is None else x["D/C"])
-    doc.add_picture(moment_figure(r,row["Case"]),width=Inches(CONTENT_WIDTH))
+    from visualization.flexure_figures import span_view, moment_chart
+    from visualization.report_span_figures import png
+    doc.add_picture(png(moment_chart(span_view(r,row["Case"],"Both",source=source))),width=Inches(CONTENT_WIDTH))
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
-    doc.add_paragraph(f"Figure 6.2. Governing review case {row['Case']}: Mu and Mr lower bound at actual cut identities. Unresolved capacity is not plotted as zero. No coincident envelope vector inferred.",style="Caption")
+    doc.add_paragraph(f"Figure 6.2. Governing review case {row['Case']}: signed Mu Min/Max envelope and orange Mr lower bounds at actual cut identities (top compression positive). Unresolved or undemanded directional capacity is not plotted as zero. No coincident envelope vector inferred.",style="Caption")
     doc.add_heading("6.5 Governing calculation trace",2)
     doc.add_paragraph(f"{row['Case']} — cut {row['Cut']} {row['Side']}, x={row['Station (m)']:.4f} m, {row['Compression face']} compression; {row['Source mode']}.")
     _table(doc,["Parameter","Value"],[
@@ -274,22 +253,8 @@ def _add_dxf_geometry(doc,project):
         doc.add_paragraph("Review fingerprint: "+rec["fingerprint"][:24])
 
 def _member_figure(r, requirements=False):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from collections import defaultdict
-    fig=Figure(figsize=(7,2.55),layout="constrained",dpi=220);FigureCanvasAgg(fig);ax=fig.subplots()
-    by=defaultdict(list)
-    for row in r["rows"]:by[(row["x_m"],row["cut"],row["side"])].append(row)
-    cuts=sorted(by,key=lambda k:(k[0],0 if k[2]=="Before" else 1,k[1]));x=[k[0] for k in cuts]
-    fields=(("av_web_mm2_mm","Shear each web"),("at_mm2_mm","Torsion each wall"),("web_combined_mm2_mm","Combined each web")) if requirements else (("v_cap_dc","Concrete shear cap"),("dimension_dc","Combined dimensions"))
-    for j,(field,label) in enumerate(fields):
-        ax.plot(x,[max(v[field] for v in by[k]) for k in cuts],marker="o",markersize=2,lw=.9,label=label,color=[ENVELOPE_BLUE,"#168c8f","#7d55ad"][j])
-    response_axes(ax,"Required steel (mm²/mm)" if requirements else "Demand / limit")
-    if not requirements:ax.axhline(1,color=LIMIT_ORANGE,lw=1,ls="--",label="Screen limit")
-    ax.axhline(0,color="#303030",lw=.7)
-    ax.legend(fontsize=7,ncol=2,frameon=False)
-    ax.set_title("B-region "+("transverse reinforcement demand" if requirements else "section dimension and shear cap"),fontsize=10)
-    out=BytesIO();fig.savefig(out,format="png");out.seek(0);fig.clear();return out
+    from visualization.report_span_figures import member_chart, png
+    return png(member_chart(r,"transverse" if requirements else "dc"))
 
 def _add_member_review(doc,project,review=None):
     record,status=review if review is not None else current_member(project)
@@ -339,7 +304,11 @@ def _add_member_review(doc,project,review=None):
     ],[3.3,3.3])
     doc.add_picture(_member_figure(r,True),width=Inches(CONTENT_WIDTH))
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
-    doc.add_paragraph("Figure 7-M2. Per-cut maximum steel requirements across imported cases.",style="Caption")
+    doc.add_paragraph("Figure 7-M2. Per-cut maximum transverse steel requirements across imported cases.",style="Caption")
+    from visualization.report_span_figures import member_chart, png
+    doc.add_picture(png(member_chart(r,"al",config=c)),width=Inches(CONTENT_WIDTH))
+    doc.paragraphs[-1].paragraph_format.keep_with_next=True
+    doc.add_paragraph("Figure 7-M3. Required extra longitudinal Al; per-cut maxima across reviewed cases. Orange line appears only when actual available Al has been reviewed.",style="Caption")
     doc.add_heading("7.4 Governing source and reinforcement comparison",2)
     _table(doc,["Check","Case / x (m) / cut","|V2| (kN) / |T| (kN·m)","Excel rows V2 / T"],[
         (k,f"{v['case']} / {v['x_m']:.3f} / {v['cut']} {v['side']}",f"{v['vu_kn']:.2f} / {v['tu_knm']:.2f}",f"{v['v_row']} {v['v_step']} / {v['t_row']} {v['t_step']}") for k,v in r["governing"].items()
@@ -377,21 +346,8 @@ def _add_member_review(doc,project,review=None):
     for note in r["limits"]:doc.add_paragraph(note)
 
 def _joint_contact_figure(cr):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    fig=Figure(figsize=(7,2.65),layout="constrained",dpi=220);FigureCanvasAgg(fig)
-    ax=fig.subplots();rows=cr["per_cut"]
-    x=[a["x_m"] for a in rows];lo=[a["min_mpa"] for a in rows];hi=[a["max_mpa"] for a in rows]
-    response_axes(ax,"Compression (MPa)")
-    ax.fill_between(x,lo,hi,color=ENVELOPE_FILL,alpha=.85)
-    ax.plot(x,lo,"o-",color=ENVELOPE_BLUE,markersize=2,lw=.9,label="Minimum bound")
-    ax.plot(x,hi,"s-",color=ENVELOPE_BLUE,markersize=2,lw=.9,label="Maximum bound")
-    ax.axhline(0,color="#303030",lw=1)
-    ax.axhline(cr["required_min_mpa"],color=LIMIT_ORANGE,ls="--",lw=1,label="Required min")
-    ax.axhline(cr["allowed_max_mpa"],color=LIMIT_ORANGE,ls=":",lw=1,label="Approved max")
-    ax.legend(fontsize=7,loc="best",ncol=2,frameon=False)
-    ax.set_title({"uls":"ULS","transfer":"Transfer","service":"Final service"}[cr["stage"]]+" — typical-joint gross-section stress screen",fontsize=10)
-    out=BytesIO();fig.savefig(out,format="png");out.seek(0);fig.clear();return out
+    from visualization.report_span_figures import contact_chart, png
+    return png(contact_chart(cr))
 
 def _add_joint_contact(doc,r,c):
     doc.add_heading("7.7.2 Joint contact and compression bounds",3)
@@ -487,28 +443,8 @@ def _add_joint_envelope(doc,project,review=None):
     doc.add_paragraph("Review fingerprint: "+record["fingerprint"][:24])
 
 def _deflection_figure(z,review):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    fig=Figure(figsize=(7,2.65),layout="constrained",dpi=220);FigureCanvasAgg(fig)
-    ax=fig.subplots()
-    x=[a["x_m"] for a in z["rows"]]
-    lo=[a["review_lo_mm"] for a in z["rows"]];hi=[a["review_hi_mm"] for a in z["rows"]]
-    ax.plot(x,lo,marker="o",markersize=2.4,lw=.9,color=ENVELOPE_BLUE,label="Lower bound" if lo!=hi else "Displacement")
-    if lo!=hi:
-        ax.fill_between(x,lo,hi,color=ENVELOPE_FILL,alpha=.7)
-        ax.plot(x,hi,marker="o",markersize=2.4,lw=.9,color=ENVELOPE_BLUE,label="Upper bound")
-    ax.axhline(0,color="#303030",lw=.7)
-    if z["role"]=="live":
-        ax.axhline(-review["limit_mm"],color=LIMIT_ORANGE,lw=1,ls="--",label="Entered limit")
-        if review["config"]["direction"]=="absolute":ax.axhline(review["limit_mm"],color=LIMIT_ORANGE,lw=1,ls="--")
-    else:
-        for a in review.get("stage_comparisons",[]):
-            if (a["role"],a["case"])==(z["role"],z["case"]) and a["limit_mm"] is not None:
-                ax.axhline(a["limit_mm"]*(1 if a["direction"]=="up" else -1),color=LIMIT_ORANGE,lw=1,ls="--",label=a["direction"].title()+"ward limit")
-    response_axes(ax,"Vertical displacement (mm; up +)")
-    ax.legend(fontsize=7,frameon=True,facecolor="white",framealpha=.95,ncol=3,loc="best")
-    ax.set_title(DEFLECTION_ROLES[z["role"]]+" — "+z["case"],fontsize=9)
-    out=BytesIO();fig.savefig(out,format="png");out.seek(0);fig.clear();return out
+    from visualization.report_span_figures import deflection_chart, png
+    return png(deflection_chart(z,review))
 
 def _add_deflection(doc,project,review=None):
     chapter(doc,9)
@@ -629,20 +565,9 @@ def build_review_docx(project, *, mode="standard"):
     return _render_review_docx(project, review_snapshot(project), mode=mode)
 
 
-def _principal_figure(review, item):
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    fig=Figure(figsize=(7,2.65),layout="constrained",dpi=220);FigureCanvasAgg(fig)
-    ax=fig.subplots()
-    rows=sorted((a for a in review["rows"] if (a["Stage"],a["Case"])==(item["Stage"],item["Case"])),
-                key=lambda a:cut_order((a["Station (m)"],a["Cut"],a["Side"])))
-    ax.plot([a["Station (m)"] for a in rows],[a["principal_mpa"] for a in rows],"o-",color=ENVELOPE_BLUE,lw=.95,ms=2.5,label="Principal tension upper bound")
-    ax.axhline(0,color="#303030",lw=.7)
-    if item["limit_mpa"] is not None:ax.axhline(item["limit_mpa"],color=LIMIT_ORANGE,lw=1,ls="--",label="Entered limit")
-    ax.set_title(STAGE_LABELS[item["Stage"]]+" — "+item["Case"],fontsize=9)
-    response_axes(ax,"Principal tensile stress (MPa)")
-    ax.legend(fontsize=7,loc="best",frameon=False)
-    out=BytesIO();fig.savefig(out,format="png");out.seek(0);fig.clear();return out
+def _principal_figure(review, item, parent=None):
+    from visualization.report_span_figures import principal_chart, png
+    return png(principal_chart(review,item["Stage"],item["Case"],[0,parent["span_m"]] if parent else None,[parent["config"]["start_m"],parent["config"]["end_m"]] if parent else None))
 
 def _add_principal_tension(doc, review):
     doc.add_heading("8.9 Web principal tensile stress",2)
@@ -671,7 +596,7 @@ def _add_principal_tension(doc, review):
         checked=[a for a in cases if a["D/C"] is not None]
         item=max(checked,key=lambda a:a["D/C"]) if checked else max(cases,key=lambda a:a["principal_mpa"])
         doc.add_paragraph(f"{STAGE_LABELS[stage]} — governing {'entered criterion' if checked else 'demand only'}: {item['Case']}, cut {item['Cut']} {item['Side']}, x = {item['Station (m)']:.3f} m.",style="Heading 3")
-        doc.add_picture(_principal_figure(p,item),width=Inches(CONTENT_WIDTH))
+        doc.add_picture(_principal_figure(p,item,review),width=Inches(CONTENT_WIDTH))
         doc.paragraphs[-1].paragraph_format.keep_with_next=True
         doc.add_paragraph(f"Figure 8-{'7' if stage=='transfer' else '8'}. Conditional web principal tension bound, {item['Case']}; actual reviewed cuts only.",style="Caption")
         a=item; sx=a["sigma_x_mpa"];sy=a["sigma_y_mpa"]
@@ -707,16 +632,8 @@ def _add_automatic_transfer(doc,record_state):
         ("Minimum effective web thickness",_n(r["tmin_mm"],1),"mm"),
         ("Qmax",_n(r["geometry"]["Qmax_mm3"]/1e9,6),"m³"),("Principal limit",_n(r["limit_mpa"],4) if r["limit_mpa"] is not None else "Not set","MPa")
     ],[3,1.3,1])
-    fig=Figure(figsize=(6.4,2.55),layout="constrained")
-    ax=fig.subplots()
-    for i,row in enumerate(r["rows"]):
-        ax.plot([row["start_m"],row["end_m"]],[row["principal_mpa"]]*2,color=ENVELOPE_BLUE,linewidth=1.25,label="Interval upper bound" if i==0 else None)
-    if r["limit_mpa"] is not None:ax.axhline(r["limit_mpa"],color=LIMIT_ORANGE,linestyle="--",label="Entered/derived limit")
-    ax.set_xlim(0,r["span_m"]);ax.set_xlabel("Station (m)")
-    response_axes(ax,"Principal tensile stress (MPa)")
-    ax.legend(loc="best",fontsize=7,frameon=False)
-    png=BytesIO();fig.savefig(png,format="png");png.seek(0);fig.clear()
-    doc.add_picture(png,width=Inches(CONTENT_WIDTH))
+    from visualization.report_span_figures import auto_chart, png
+    doc.add_picture(png(auto_chart(r)),width=Inches(CONTENT_WIDTH))
     doc.add_paragraph("Figure 8-9. Automatic release interval bounds; blank regions are excluded, not zero stress.",style="Caption")
     q=r["q_kn_m"];L=r["span_m"];I=r["I33_m4"];g=r["geometry"];t=r["tmin_mm"];sx=a["sigma_x_mpa"];sy=r["transverse_mpa"];tau=a["tau_mpa"]
     v=max(abs(a["V_min_kn"]),abs(a["V_max_kn"]))
@@ -781,7 +698,7 @@ def _render_review_docx(project, summary, *, mode, revision=None):
         _table(doc,["Output case","Matched rows","Inclusive only","Concrete only"],[(a["Case"],a["Matched rows"],a["Inclusive only"],a["Concrete only"]) for a in pair["cases"]],[3,1.2,1.2,1.2])
         if any(a["Inclusive only"] or a["Concrete only"] for a in pair["cases"]):
             doc.add_paragraph("Exact mismatching cut/step examples are available in the application. No omitted case or cut is assumed equivalent.",style="Caption")
-    _add_flexure(doc,uls,uls_state)
+    _add_flexure(doc,uls,uls_state,project.get("fea_results",{}).get("stage_imports",{}).get("uls"))
     chapter(doc,7)
     _add_member_review(doc,project,reviews["member"])
     doc.add_paragraph("Drawing and joint reviews below are restricted to the recorded scope.")

@@ -79,11 +79,11 @@ def _figure(d):
         title,unit=META[k]; v=d["components"][k]
         response_axes(ax,unit)
         ax.set_title(title,fontsize=10,loc="left",fontweight="bold")
-        ax.axhline(0,color="#505050",linewidth=.7)
+        ax.axhline(0,color="#303030",linewidth=1.0)
         if not d["single"]:
             ax.fill_between(x,v["lo"],v["hi"],color=ENVELOPE_FILL,alpha=.65)
             ax.plot(x,v["hi"],color=ENVELOPE_BLUE,lw=1.05,marker=".",ms=2.4,label="Upper")
-            ax.plot(x,v["lo"],color=ENVELOPE_BLUE,lw=1.05,ls="--",marker=".",ms=2.4,label="Lower")
+            ax.plot(x,v["lo"],color=ENVELOPE_BLUE,lw=1.05,ls="-",marker=".",ms=2.4,label="Lower")
         else:ax.plot(x,v["lo"],color=ENVELOPE_BLUE,lw=1.1,marker=".",ms=3)
         fmt=ScalarFormatter(useOffset=False);fmt.set_scientific(False);ax.yaxis.set_major_formatter(fmt)
         ax.yaxis.set_major_locator(MaxNLocator(5))

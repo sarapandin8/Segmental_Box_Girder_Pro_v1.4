@@ -123,7 +123,7 @@ from core.sls_stress_review import review_sources, section_basis, case_limits_te
 from core.report_export import (prepare_report, prepared_is_current, register_csv, project_revision, RELEASE as REPORT_RELEASE)
 from core.design_summary import snapshot as review_snapshot, display_rows as design_summary_rows
 from core.report_style import REPORT_MODES
-from core.flexure_figures import case_span_series, section_figure
+from core.flexure_figures import section_figure
 from core.dxf_review_ui import render_dxf_review
 from core.joint_envelope_ui import render_joint_envelope
 from core.member_shear_torsion_ui import render_member_review
@@ -10664,7 +10664,12 @@ def _show_segmental_result(result, *, detailed=True):
     st.dataframe(table,hide_index=True,use_container_width=True)
     st.download_button("Download tendon loss results (CSV)", table.to_csv(index=False).encode(), "tendon_final_age_review.csv", "text/csv")
     st.markdown("#### Loss development")
-    st.line_chart(pd.DataFrame(result["history"]).set_index("age_days")[["loss_pct"]],y_label="Loss / Pj (%)",x_label="Concrete age (days)")
+    from visualization.report_span_figures import layout as report_chart_layout, line as report_line, show as show_report_span
+    h=result["history"]; fig=go.Figure()
+    report_line(fig,[a["age_days"] for a in h],[a["loss_pct"] for a in h],"Net total loss")
+    report_chart_layout(fig,"Prestress loss development","Loss / Pj (%)",xlabel="Concrete age (days)")
+    fig.update_xaxes(type="log")
+    show_report_span(fig,"release_loss_history","Current audited loss ledger; no historic BG40 values or interpolated checks.")
     st.caption("Do not add this complete total loss to a CSI analysis that already models any of these components. Reconcile the CSI load/stage basis before using equivalent loss inputs.")
 
 
@@ -11415,7 +11420,8 @@ def _render_fea_uls_component(payload: dict[str, Any], component: str) -> None:
         component,
         bridge_object=str(D.get("project", {}).get("bridge_object", "")),
     )
-    show_plotly(fig)
+    from visualization.report_span_figures import show as show_report_span
+    show_report_span(fig,"r10_uls_"+component)
     st.caption(
         f"{meta['upper']} and {meta['lower']} are source-traced scalar envelopes at each SectCutNum. "
         "Envelope extrema may be non-simultaneous and do not create a P–M3 or V2–T design-force pair."
@@ -11650,7 +11656,8 @@ def _render_fea_transfer_component(payload: dict[str, Any], component: str) -> N
         )
 
     fig = transfer_component_figure(payload, component, bridge_object=str(D.get("project", {}).get("bridge_object", "")))
-    show_plotly(fig)
+    from visualization.report_span_figures import show as show_report_span
+    show_report_span(fig,"r10_transfer_"+component)
     st.caption(
         f"{meta['title']} is plotted from one validated SINGLE STATE row at each SectCutNum. "
         "The governing station is selected by maximum absolute magnitude, while the card, marker, annotation, and table retain the signed source value. "
@@ -11852,7 +11859,8 @@ def _render_fea_service_component(payload: dict[str, Any], component: str) -> No
         component,
         bridge_object=str(D.get("project", {}).get("bridge_object", "")),
     )
-    show_plotly(fig)
+    from visualization.report_span_figures import show as show_report_span
+    show_report_span(fig,"r10_service_"+component)
     st.caption(
         f"{meta['upper']} and {meta['lower']} are source-traced Final Service scalar bounds at each SectCutNum. "
         "Individual SINGLE STATE source rows retain simultaneous companion actions, but extrema selected across cases "
@@ -12480,53 +12488,127 @@ def _render_unconnected_design_preview(module: str, sub: str, stage_components: 
     return True
 
 
-def _render_uls_flexure_result(r, *, chart=False, key="uls"):
-    st.caption(f"{r['included_cuts']}/{r['total_cuts']} actual cuts per selected case · {len(r['summaries'])} cases · x={r['config']['start_m']:.3f}–{r['config']['end_m']:.3f} m. Excluded cases: {', '.join(r['excluded_cases']) or 'None'}.")
-    a,b,c,d=st.columns(4)
-    a.metric("Reviewed fpe",f"{r['fpe']:,.2f} MPa")
-    b.metric("Total Aps",f"{r['area_mm2']:,.0f} mm²")
-    c.metric("Effective length",f"{r['le_mm']/1000:.3f} m")
-    d.metric("Review φ × φw",f"{r['phi']*r['phi_w']:.3f}")
-    audit=r["numerical_audit"]
-    st.caption(f"Independent numerical audit: {audit['endpoint_checks']} distinct endpoints checked, {audit['solved_endpoints']} solved, {audit['unresolved_endpoints']} unresolved, {audit['bound_checks']} interval bounds checked. Max equilibrium residual {audit['max_residual_kn']:.3e} kN. Same-model arithmetic only.")
-    show_engineering_table(pd.DataFrame([{k:v for k,v in s.items() if k!="governing"} for s in r["summaries"]]))
-    if chart:
-        frame=pd.DataFrame([{k:v for k,v in row.items() if k not in ("low","high")} for row in r["rows"]])
-        case=st.selectbox("Source strength case",frame["Case"].unique().tolist(),key=key+"_case")
-        face=st.radio("Compression face",["Top","Bottom"],horizontal=True,key=key+"_face")
-        f=frame[(frame["Case"]==case)&(frame["Compression face"]==face)].sort_values(["Station (m)","Cut"])
-        if f.empty:st.info("No M3 demand in this direction for this case.")
-        else:
-            fig=go.Figure()
-            series=case_span_series(r,case,face)
-            x=[k[0] for k in series["keys"]];ids=[(k[1],k[2]) for k in series["keys"]]
-            for field,values in (("Mu (kN·m)",series["mu"]),("Mr bound (kN·m)",series["mr"])):
-                fig.add_trace(go.Scatter(x=x,y=values,mode="lines+markers",name=field,connectgaps=False,
-                    customdata=ids,hovertemplate="x=%{x:.4f} m, %{y:,.1f} kN·m<br>Cut %{customdata[0]} %{customdata[1]}<extra></extra>"))
-            fig.update_layout(height=360,xaxis_title="Imported station (m)",yaxis_title="Moment magnitude (kN·m)",legend=dict(orientation="h"))
-            st.plotly_chart(fig,use_container_width=True,key=key+"_chart")
-            ratio=go.Figure(go.Scatter(x=x,y=series["dc"],mode="lines+markers",connectgaps=False,name="D/C",customdata=ids,
-                hovertemplate="x=%{x:.4f} m, D/C=%{y:.3f}<br>Cut %{customdata[0]} %{customdata[1]}<extra></extra>"))
-            ratio.add_hline(y=1.,line_dash="dash",line_color="orange")
-            ratio.update_layout(height=300,xaxis_title="Imported station (m)",yaxis_title="Reviewed P–M3 D/C")
-            st.plotly_chart(ratio,use_container_width=True,key=key+"_dc")
-            if series["unresolved"]:st.warning(f"{series['unresolved']} cut(s) have unresolved resistance; gaps are not a PASS.")
-            show_engineering_table(f[["Cut","Station (m)","Side","Pu min (kN)","Pu max (kN)","Mu (kN·m)","Mr bound (kN·m)","D/C","Status"]])
-        for end in ("low","high"):
-            for field in ("c","a","fps","Ac","zc","C","T","residual","Mr"):
-                frame[f"{end} {field}"]=[(row[end] or {}).get(field) for row in r["rows"]]
-        st.download_button("Download all reviewed ULS cuts and calculation trace (CSV)",frame.to_csv(index=False).encode("utf-8-sig"),"uls_pm3_review.csv","text/csv",key=key+"_csv")
-    st.markdown("**Governing resistance calculation trace**")
-    case=st.selectbox("Governing case to inspect",[s["Case"] for s in r["summaries"]],key=key+"_gov")
-    row=next(s["governing"] for s in r["summaries"] if s["Case"]==case)
+def _render_flexure_canvas(fig, *, title, number, caption, view, key):
+    """Same canvas container and shared Plotly config as Section 2 / 3 figures.
+
+    Keep the short native legend inside the figure (also included in PNG).
+    """
+    mode,note=_figure_view_texts()
+    with st.container(border=True):
+        st.markdown(
+            f'<div class="canvas-head"><div><div class="canvas-title">{escape(title)}</div>'
+            f'<div class="small-muted">AASHTO LRFD 2020 · restricted PT-only P–M3 review</div></div>'
+            f'<div class="canvas-pill">Section 6.3</div></div>'
+            f'<div class="canvas-meta-strip"><div class="canvas-station-badge"><span>Review interval</span>'
+            f'<strong>{view["start_m"]:.3f}–{view["end_m"]:.3f} m</strong></div>'
+            f'<div class="canvas-meta-right"><div class="canvas-view-badge">{mode} · {note}</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        cfg=current_plotly_config()
+        cfg={**cfg,"toImageButtonOptions":{**cfg["toImageButtonOptions"],"filename":f"uls_flexure_{number.replace('.','_')}",
+                                           "width":1440,"height":560,"scale":1}}
+        st.plotly_chart(fig,use_container_width=True,config=cfg,key=key)
+        st.markdown(f'<div class="canvas-caption"><b>Figure {number}</b> {escape(caption)}</div>',unsafe_allow_html=True)
+        gov=view["max_dc"]
+        location=(f'x = {gov["Station (m)"]:.3f} m · Cut {gov["Cut"]} {gov["Side"]} · {gov["Compression face"]}'
+                  if gov else "No evaluated ratio")
+        footer_html=('<div class="canvas-footer-grid">'
+            +_canvas_footer_card_html("Reviewed cuts",f'{view["applicable"]}/{len(view["keys"])}',"Selected direction(s)","neutral")
+            +_canvas_footer_card_html("Max evaluated D/C",f'{gov["D/C"]:.3f}' if gov else "N/A",escape(location),
+                "warn" if view["unresolved"] or view["exceeds"] else "neutral")
+            +_canvas_footer_card_html("No demand in selection",str(len(view["missing"])),"N/A — no Mr or D/C","neutral")
+            +_canvas_footer_card_html("Unresolved face rows",str(len(view["unresolved"])),"Review required" if view["unresolved"] else "No unresolved selected row",
+                                      "warn" if view["unresolved"] else "neutral")+'</div>')
+        st.markdown(footer_html,unsafe_allow_html=True)
+
+
+def _render_flexure_governing_trace(r,row):
     st.caption(f"{row['Source mode']} · cut {row['Cut']} {row['Side']} · x={row['Station (m)']:.4f} m · {row['Compression face']} compression")
     show_engineering_table(pd.DataFrame([{k:v for k,v in row.items() if k not in ("low","high")}]).T.reset_index().rename(columns={"index":"Item",0:"Value"}))
-    st.image(section_figure(r,row).getvalue(),caption="Current section and endpoint compression block; dp is equivalent tendon depth only.",use_container_width=True)
+    # Static actual-section figure is report-ready; use the shared canvas, no
+    # fake tendon geometry or fabricated pressure distribution.
+    with st.container(border=True):
+        st.markdown('<div class="canvas-head"><div><div class="canvas-title">Section resistance — compression block</div>'
+                    '<div class="small-muted">Adopted concrete polygon · reviewed axial endpoints</div></div>'
+                    '<div class="canvas-pill">Capacity trace</div></div>',unsafe_allow_html=True)
+        st.image(section_figure(r,row).getvalue(),use_container_width=True)
+        st.markdown('<div class="canvas-caption"><b>Section resistance.</b> Current section and endpoint compression blocks. '
+                    'Depth is measured from the selected compression face; dp represents equivalent tendon depth, not individual tendon locations.</div>',unsafe_allow_html=True)
     if row["low"] and row["high"]:
         show_engineering_table(pd.DataFrame([{"Axial endpoint":name,**v} for name,v in (("Pu minimum",row["low"]),("Pu maximum",row["high"]))]))
         st.caption("c, a, zc in mm; Ac in mm²; fps in MPa; C and T in kN; residual in kN; endpoint Mr in kN·m. Envelope capacity uses the minimum of the independent force / lever-arm products, not merely the two endpoint moments.")
     else:st.warning("No valid equilibrium with 0 < c < dp at one or both axial endpoints. No capacity value is substituted.")
-    for note in r["limitations"]:st.caption("• "+note)
+
+
+def _render_uls_flexure_result(r, *, chart=False, key="uls"):
+    from visualization.flexure_figures import span_view, moment_chart, utilization_chart, cut_table
+    st.caption(f"{r['included_cuts']}/{r['total_cuts']} actual cuts per selected case · {len(r['summaries'])} cases · x={r['config']['start_m']:.3f}–{r['config']['end_m']:.3f} m. Excluded cases: {', '.join(r['excluded_cases']) or 'None'}.")
+    a,b,c,d=st.columns(4)
+    with a:card("REVIEWED fpe",f"{r['fpe']:,.2f} MPa","Current design input","neutral")
+    with b:card("TOTAL Aps",f"{r['area_mm2']:,.0f} mm²","Adopted tendon area","neutral")
+    with c:card("EFFECTIVE LENGTH",f"{r['le_mm']/1000:.3f} m","Representative anchor length","neutral")
+    with d:card("REVIEW φ × φw",f"{r['phi']*r['phi_w']:.3f}","Restricted review factors","warn")
+    audit=r["numerical_audit"]
+    summary_frame=pd.DataFrame([{k:v for k,v in s.items() if k!="governing"} for s in r["summaries"]])
+    cases=[s["Case"] for s in r["summaries"]]
+    # An unresolved case has priority. It is never labeled a valid maximum.
+    gov_case=max(r["summaries"],key=lambda s:float("inf") if s["No solution"] else (s["D/C"] if s["D/C"] is not None else -1.))["Case"]
+    if chart:
+        c1,c2=st.columns([2,2])
+        with c1:case=st.selectbox("Source strength case",cases,index=cases.index(gov_case),key=key+"_case")
+        with c2:face=st.radio("Compression face",["Both","Top","Bottom"],horizontal=True,key=key+"_face",
+                            format_func=lambda f:"Both (signed)" if f=="Both" else f)
+        view=span_view(r,case,face,source=D["fea_results"]["stage_imports"]["uls"])
+        gov=view["max_dc"]; mu=view["max_demand"]
+        if view["unresolved"]:
+            state="REVIEW REQUIRED";mode="warn";note=f"{len(view['unresolved'])} unresolved face result(s); the maximum evaluated ratio is not a complete check."
+        elif view["exceeds"]:
+            state="EXCEEDS — REVIEW";mode="fail";note=f"{len(view['exceeds'])} reviewed face result(s) above 1.0."
+        elif gov:
+            state="WITHIN PROJECTION";mode="neutral";note="Restricted P–M3 review only; not full design PASS."
+        else:
+            state="N/A";mode="neutral";note="No demand in this compression direction."
+        a,b,c,d=st.columns(4)
+        with a:card("SELECTED VIEW",state,note,mode)
+        with b:card("MAX EVALUATED D/C",f"{gov['D/C']:.3f}" if gov else "N/A",
+                    f"x={gov['Station (m)']:.3f} m · {gov['Compression face']} · Cut {gov['Cut']} {gov['Side']}" if gov else "No evaluated resistance ratio",mode)
+        with c:card("GOV. DEMAND |Mu|",f"{mu['Mu (kN·m)']:,.1f} kN·m" if mu else "N/A",
+                    f"x={mu['Station (m)']:.3f} m · {mu['Compression face']}" if mu else "No directional demand","neutral")
+        with d:card("REVIEW COVERAGE",f"{view['applicable']}/{len(view['keys'])}",f"{len(view['missing'])} N/A cut(s) · {len(view['unresolved'])} unresolved face row(s)","warn" if view["unresolved"] else "neutral")
+        st.caption("Both (signed): Top compression plotted above zero; Bottom below zero. This is a display convention, not the raw CSI M3 sign. Individual face views use magnitudes.")
+        if view["missing"]:
+            st.info(f"{len(view['missing'])} actual cut(s) have no demand in the selected compression direction. Grey open circles on the moment baseline identify N/A cuts only; no capacity or D/C was calculated for them.")
+        if view["unresolved"]:
+            st.warning(f"{len(view['unresolved'])} selected face row(s) have unresolved resistance. Red crosses identify their demand; missing resistance and D/C are not zeros and are not joined.")
+        excluded=view["start_m"]>1e-8 or view["end_m"]<view["span_m"]-1e-8
+        scope_note=" Grey end areas fall outside the selected review interval." if excluded else ""
+        _render_flexure_canvas(moment_chart(view),title="Flexural demand and resistance",number="6.3a",
+            caption="Blue/cyan: actual signed M3 min/max envelope in Both; directional magnitude in Top/Bottom. Orange Mr is the reviewed P–M3 lower bound only where evaluated, not general φMn. Before/After cuts and gaps are retained."+scope_note,view=view,key=key+"_chart")
+        _render_flexure_canvas(utilization_chart(view),title="Utilization along span",number="6.3b",
+            caption="D/C = Mu / Mr bound for evaluated faces only. The orange dashed line is the 1.0 review limit. No resistance or D/C is substituted for N/A or unresolved cuts."+scope_note,view=view,key=key+"_dc")
+        with st.expander("Selected cut results — full cut coverage",expanded=False):
+            fields=["Cut","Station (m)","Side","Compression face","Pu min (kN)","Pu max (kN)","Mu (kN·m)","Mr bound (kN·m)","D/C","Status"]
+            show_engineering_table(pd.DataFrame(cut_table(view)).reindex(columns=fields).fillna("—"))
+        with st.expander("All reviewed strength cases — governing results"):
+            show_engineering_table(summary_frame)
+        frame=pd.DataFrame([{k:v for k,v in row.items() if k not in ("low","high")} for row in r["rows"]])
+        for end in ("low","high"):
+            for field in ("c","a","fps","Ac","zc","C","T","residual","Mr"):
+                frame[f"{end} {field}"]=[(row[end] or {}).get(field) for row in r["rows"]]
+        st.download_button("Download all reviewed ULS cuts and calculation trace (CSV)",frame.to_csv(index=False).encode("utf-8-sig"),"uls_pm3_review.csv",key=key+"_csv")
+        if view["rows"]:
+            row=max(view["rows"],key=lambda q:float("inf") if q["D/C"] is None else q["D/C"])
+            with st.expander("Governing resistance calculation trace — selected view"):
+                _render_flexure_governing_trace(r,row)
+    else:
+        show_engineering_table(summary_frame)
+        st.markdown("**Governing resistance calculation trace**")
+        case=st.selectbox("Governing case to inspect",cases,index=cases.index(gov_case),key=key+"_gov")
+        row=next(s["governing"] for s in r["summaries"] if s["Case"]==case)
+        _render_flexure_governing_trace(r,row)
+    with st.expander("Independent numerical audit / review scope",expanded=not chart):
+        st.caption(f"Independent numerical audit: {audit['endpoint_checks']} distinct endpoints checked, {audit['solved_endpoints']} solved, {audit['unresolved_endpoints']} unresolved, {audit['bound_checks']} interval bounds checked. Max equilibrium residual {audit['max_residual_kn']:.3e} kN. Same-model arithmetic only.")
+        for note in r["limitations"]:st.caption("• "+note)
 
 
 def _render_uls_flexure_review(sub):
@@ -12677,20 +12759,15 @@ def _render_current_sls_result(r, *, stage=None, chart=False, key="sls"):
         show_engineering_table(pd.DataFrame([{"Case":a["Case"],**a["face_summary"]} for a in r["summaries"] if stage is None or a["Stage"]==stage]))
     if chart and rows:
         frame=pd.DataFrame([{k:v for k,v in a.items() if k not in ("min_trace","max_trace")} for a in rows])
-        case=st.selectbox("Display source case",frame["Case"].unique().tolist(),key=key+"_case")
-        f=frame[frame["Case"]==case].copy()
-        f["_side_order"]=f["Side"].map({"Before":0,"After":1})
-        f=f.sort_values(["Station (m)","_side_order","Cut"])
-        scope=st.radio("Plot scope",["Stress","Top","Bottom"],format_func=lambda a:{"Stress":"Full outer perimeter","Top":"Top extreme elevation","Bottom":"Bottom extreme elevation"}[a],horizontal=True,key=key+"_scope")
-        fig=go.Figure()
-        for field in (f"{scope} min (MPa)",f"{scope} max (MPa)"):
-            fig.add_trace(go.Scatter(x=f["Station (m)"],y=f[field],mode="lines+markers",name=field,customdata=f[["Cut","Side"]],hovertemplate="x=%{x:.4f} m, σ=%{y:.3f} MPa<br>Cut %{customdata[0]} %{customdata[1]}<extra></extra>"))
-        fig.add_hline(y=0,line_dash="dot")
-        c=f.iloc[0]["Compression limit (MPa)"];t=f.iloc[0]["Tension limit (MPa)"]
-        if pd.notna(c):fig.add_hline(y=-c,line_dash="dash",line_color="#D97706")
-        if pd.notna(t):fig.add_hline(y=t,line_dash="dash",line_color="#D97706")
-        fig.update_layout(height=350,xaxis_title="Station (m)",yaxis_title="Normal stress (MPa; tension +)",legend=dict(orientation="h"))
-        st.plotly_chart(fig,use_container_width=True,key=key+"_plot")
+        from visualization.report_span_figures import stress_chart, show as show_report_span
+        choices=frame["Case"].unique().tolist()
+        choice=st.selectbox("Display source case",[None]+choices,format_func=lambda c:"Envelope of all reviewed cases" if c is None else c,key=key+"_case")
+        case=choice or max(choices,key=lambda c:max(abs(v) for row in rows if row["Case"]==c for v in (row["Stress min (MPa)"],row["Stress max (MPa)"])))
+        scope=st.radio("Plot scope",["Both","Top","Bottom","Stress"],format_func=lambda a:{"Both":"Top & Bottom","Stress":"Full outer perimeter","Top":"Top extreme elevation","Bottom":"Bottom extreme elevation"}[a],horizontal=True,key=key+"_scope")
+        for face in (("Top","Bottom") if scope=="Both" else (scope,)):
+            show_report_span(stress_chart(r,stage,face,choice),key+"_plot_"+face,
+                "Blue/cyan: reviewed scalar stress bounds; orange: actual common or case-specific limits. Tension positive. No inferred simultaneous stress state.")
+        if choice is None:st.caption(f"Calculation trace below: governing absolute full-perimeter stress case {case}.")
         with st.expander("Governing stress substitution / Excel source rows"):
             rr=[a for a in rows if a["Case"]==case]
             for title,item,trace in [("Minimum",min(rr,key=lambda a:a["Stress min (MPa)"]),"min_trace"),("Maximum",max(rr,key=lambda a:a["Stress max (MPa)"]),"max_trace")]:
@@ -12727,15 +12804,11 @@ def _render_current_sls_result(r, *, stage=None, chart=False, key="sls"):
                         ("Principal tension upper bound","principal_mpa","MPa")]]))
                     st.caption(f"Excel rows: V2 {a['V2_source_row']}, V3 {a['V3_source_row']}, T {a['T_source_row']}; longitudinal normal terms {a['sigma_x_source_rows']}. Criterion: {a['limit_ref'] or 'not set'}.")
             if chart:
+                from visualization.report_span_figures import principal_chart, show as show_report_span
                 pr=pd.DataFrame([a for a in principal["rows"] if a["Stage"]==stage])
                 choice=st.selectbox("Principal-tension plot case",pr["Case"].unique().tolist(),key=key+"_principal_case")
-                pr=pr[pr["Case"]==choice].copy()
-                pr["_side_order"]=pr["Side"].map({"Before":0,"After":1})
-                pr=pr.sort_values(["Station (m)","_side_order","Cut"])
-                fig=go.Figure(go.Scatter(x=pr["Station (m)"],y=pr["principal_mpa"],mode="lines+markers",name="Principal tension bound"))
-                if pd.notna(pr.iloc[0]["limit_mpa"]):fig.add_hline(y=pr.iloc[0]["limit_mpa"],line_dash="dash",line_color="#D97706")
-                fig.update_layout(height=330,xaxis_title="Station (m)",yaxis_title="Principal tension upper bound (MPa)")
-                st.plotly_chart(fig,use_container_width=True,key=key+"_principal_plot")
+                show_report_span(principal_chart(principal,stage,choice,[0,r["span_m"]],[r["config"]["start_m"],r["config"]["end_m"]]),
+                    key+"_principal_plot","Upper-bound web tensile stress only; no compressive principal stress or local plate-stress result inferred.")
             pf=pd.DataFrame([a for a in principal["rows"] if stage is None or a["Stage"]==stage])
             st.download_button("Download principal tension cut review CSV",pf.to_csv(index=False).encode("utf-8-sig"),"sls_principal_tension_review.csv","text/csv",key=key+"_principal_csv")
         for warning in principal["limitations"]:st.caption(warning)
