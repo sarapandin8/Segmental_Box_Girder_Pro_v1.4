@@ -125,8 +125,15 @@ def render_deflection_review(p,sub,epoch):
             show_result(r,roles)
         else:st.info(status+" — complete Section 9.1.")
         return
-    _import(p,k)
+    from core.workflow_inputs import saved_config
+    from core.workflow_ui import edit_review
+    old=saved_config(p,"deflection_review")
+    if not edit_review(p,r,old,save,k):
+        show_result(r,details=False);return
     ss=p.get("deflection_sources",[])
+    if not ss or st.checkbox("Import / update displacement sources",key=k+"_edit_sources"):
+        _import(p,k)
+        ss=p.get("deflection_sources",[])
     if not ss:st.info("Import transfer, final total service and incremental live + impact cases. Optional: final sustained cases for net camber.");return
     st.markdown("#### Saved displacement sources")
     st.dataframe(pd.DataFrame([{"Role":ROLES[s["role"]],"Case":s["case"],"Workbook":s["filename"],"Run":s["run"],"Line":s["line"],"Extent (m)":f"{s['records'][0]['x_m']:.4f}–{s['records'][-1]['x_m']:.4f}","Stations":len(s["records"]),"SHA":s["sha256"][:12]} for s in ss]),hide_index=True,use_container_width=True)
@@ -134,24 +141,24 @@ def render_deflection_review(p,sub,epoch):
     if st.button("Remove selected source",disabled=remove is None,key=k+"_remove"):
         p["deflection_sources"]=[s for i,s in enumerate(ss) if i!=remove];st.rerun()
     st.write("Current review: **"+status+"**")
-    old=p.get("deflection_review",{}).get("config",{})
     stations=sorted(set.intersection(*[{a["x_m"] for a in s["records"]} for s in ss]))
     if len(stations)<2:st.error("No common actual support stations among sources. Re-export compatible samples.");return
     ck=k+"_"+digest([s["fingerprint"] for s in ss])[:12]
+    st.caption("Saved run and response line are reused. Full common station extent is a proposed bearing-to-bearing length only; verify actual bearing axes, design span and approved limit. No reference-model limit is adopted.")
     with st.form(ck+"_criteria"):
         c={}
         c["run"]=st.text_input("Confirmed same model / analysis run reference",old.get("run",ss[0]["run"]))
         c["line"]=st.text_input("Confirmed same vertical response line",old.get("line",ss[0]["line"]))
         a,b=st.columns(2)
-        c["start_m"]=a.selectbox("Actual left bearing station (m)",[None]+stations,index=stations.index(old["start_m"])+1 if old.get("start_m") in stations else 0)
-        c["end_m"]=b.selectbox("Actual right bearing station (m)",[None]+stations,index=stations.index(old["end_m"])+1 if old.get("end_m") in stations else 0)
-        c["design_span_m"]=a.number_input("Effective design span for deflection limit (m)",min_value=0.,value=float(old.get("design_span_m",0.)),format="%.4f")
+        c["start_m"]=a.selectbox("Actual left bearing station (m)",[None]+stations,index=stations.index(old["start_m"])+1 if old.get("start_m") in stations else 1)
+        c["end_m"]=b.selectbox("Actual right bearing station (m)",[None]+stations,index=stations.index(old["end_m"])+1 if old.get("end_m") in stations else len(stations))
+        c["design_span_m"]=a.number_input("Effective design span for deflection limit (m)",min_value=0.,value=float(old.get("design_span_m",stations[-1]-stations[0])),format="%.4f")
         c["max_gap_m"]=b.number_input("Maximum engineer-approved sample gap (m)",min_value=0.,value=float(old.get("max_gap_m",0.)),format="%.4f")
-        c["geometry_reference"]=st.text_area("Support station mapping, response line and design span evidence",old.get("geometry_reference",""))
+        c["geometry_reference"]=st.text_area("Support station mapping, response line and design span evidence",old.get("geometry_reference",f"Imported common station extent {stations[0]:.4f}–{stations[-1]:.4f} m; verify actual support axes and limit span."))
         bases={"chord":"Subtract actual support chord (independent bound for envelopes)","already_relative":"Source already relative to verified support chord","absolute":"Absolute displacement from confirmed analysis datum"}
         c["basis"]=st.selectbox("Project criterion displacement datum",list(bases),index=list(bases).index(old["basis"]) if old.get("basis") in bases else None,format_func=bases.get)
-        c["coverage_reference"]=st.text_area("Sampling and case coverage reference (all relevant actual cases)",old.get("coverage_reference",""))
-        c["load_reference"]=st.text_area("Transfer, final sustained/service and live-load-only composition / final analysis PT basis",old.get("load_reference",""))
+        c["coverage_reference"]=st.text_area("Sampling and case coverage reference (all relevant actual cases)",old.get("coverage_reference","Saved mapped displacement workbooks; verify all relevant case and station coverage."))
+        c["load_reference"]=st.text_area("Transfer, final sustained/service and live-load-only composition / final analysis PT basis",old.get("load_reference","Saved explicitly mapped source roles; confirm actual load composition and final prestress run."))
         a,b=st.columns(2)
         c["limit_mode"]=a.selectbox("Project live-load criterion",["ratio","mm"],index=["ratio","mm"].index(old["limit_mode"]) if old.get("limit_mode") in ("ratio","mm") else None,format_func=lambda x:"L / denominator" if x=="ratio" else "Explicit limit (mm)")
         c["limit_value"]=b.number_input("Limit denominator N or limit mm",min_value=0.,value=float(old.get("limit_value",0.)),format="%.4f")
@@ -172,7 +179,7 @@ def render_deflection_review(p,sub,epoch):
                 ref=d.text_input("Applicable limit reference",prev.get("reference",""),key=f"{ck}_ref_{i}")
                 c["stage_limits"].append(dict(role=role,case=case,up_mm=up,down_mm=down,reference=ref))
         c["confirmed"]=st.checkbox("I verified the support/chord datum, actual project limit and span, all required load cases and correct dynamic factor, adequate samples and actual final analysis basis. No independent total-minus-permanent subtraction or additional prestress displacement.")
-        go_button=st.form_submit_button("Calculate and save displacement review")
+        go_button=st.form_submit_button("Calculate and save displacement review",type="primary")
     if go_button:
         try:save(p,c);st.rerun()
         except (ValueError,TypeError,KeyError,ArithmeticError) as e:st.error(str(e))

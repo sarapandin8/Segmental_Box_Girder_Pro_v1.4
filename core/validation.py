@@ -691,7 +691,7 @@ def validate_project(project: Dict) -> list[ValidationIssue]:
         model = project.get("tendon_layout", {}).get("adopted_model") or {}
         schedule = project.get("tendon_layout", {}).get("actual_strand_schedule") or {}
         try:
-            _, schedule_problems = validate_schedule(model, schedule)
+            _, schedule_problems = validate_schedule(model, schedule, project)
             _, extent_problems = source_span(project, model)
             if schedule_problems or extent_problems:
                 issues.append(ValidationIssue(

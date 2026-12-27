@@ -23,42 +23,44 @@ def render(project,epoch):
     c.metric("Release Pe (path average)",f"{loss['release_pe_kn']:,.1f} kN")
     d.metric("Release age",f"{cfg['jack_age_days']:.1f} d")
     st.caption("These values are linked, not separately entered. The automatic method uses the spatial tendon force, not the mean Pe at every cut.")
-    with st.expander("Automatic release assumptions and reviewed intervals",expanded=not bool(result)):
-        regions=st.text_input("Reviewed B-region intervals (m; start:end, comma separated)",",".join(f"{float(a):g}:{float(b):g}" for a,b in old.get("ranges",[])),placeholder="e.g. 1:2, 4:10 (actual reviewed regions only)",key=key+"_ranges")
-        st.caption("Only these intervals are evaluated. Exclude anchorage, diaphragm, deviator, joint/local discontinuities and unmodeled construction regions; endpoints refer to confirmed bearing axes.")
-        default_t=old.get("tmin_mm",former.get("tmin_mm") or float(project["section"].get("t_web_m",0))*1000 or None)
-        a,b,c=st.columns(3)
-        t=a.number_input("Minimum effective web thickness (mm)",min_value=0.,value=default_t,key=key+"_t")
-        sy=b.number_input("Transverse tensile upper bound (MPa)",min_value=0.,value=old.get("transverse_mpa",former.get("transverse_mpa")),key=key+"_sy")
-        extra=c.number_input("Other absolute shear upper bound (MPa)",min_value=0.,value=old.get("other_tau_mpa",former.get("other_tau_mpa")),key=key+"_tau")
-        st.caption("Web thickness is a candidate linked from existing inputs, not automatically verified. Review effective deductions and supplemental stresses. Enter zero only with documented basis.")
-        routes=["aashto_2020_normal_weight","manual"]
-        route=st.radio("Transfer principal criterion",routes,index=routes.index(old.get("limit_source",routes[0])) if old.get("limit_source",routes[0]) in routes else 0,format_func=lambda x:"AASHTO normal-weight early-age screen" if x==routes[0] else "Manual criterion / demand only",horizontal=True,key=key+"_route")
-        nw=False;lim=None;lref=""
-        if route==routes[0]:
-            nw=st.checkbox("Normal-weight concrete confirmed; use actual fci for conservative early-age screen",value=old.get("normal_weight_confirmed",False),key=key+"_nw")
-            if nw:
-                try:st.metric("Computed principal tension limit",f"{preset_limit(project,'transfer',True)['limit_mpa']:.3f} MPa")
-                except ValueError as e:st.warning(str(e))
-        else:
-            lim=st.number_input("Approved transfer tension limit (MPa)",min_value=0.,value=old.get("limit_mpa"),key=key+"_lim")
-            lref=st.text_input("Transfer criterion reference",old.get("limit_reference",""),key=key+"_limref")
-        ref=st.text_area("Actual bearing/geometry, release load history, effective thickness and supplemental stress/criterion reference",old.get("reference",""),key=key+"_ref")
-        ccases=[""]+comparison_cases(project,L)
-        compare_case="";compare_confirmed=False
-        if len(ccases)>1:
-            compare_case=st.selectbox("Optional existing CSiBridge transfer case for comparison",ccases,index=ccases.index(old.get("compare_case","")) if old.get("compare_case","") in ccases else 0,format_func=lambda z:z or "No comparison / no re-import",key=key+"_compare")
-            if compare_case:
-                compare_confirmed=st.checkbox("Confirmed same actual self-weight-only release and concrete-only resultants (Include Tendon Forces OFF), tension-positive P, V2 vertical, M3 vertical-plane bending; same station/cut-side reference.",key=key+"_compare_confirm")
-        conf=st.checkbox("I confirm released simply supported span; profile endpoints coincide with support axes; one transverse centreline and symmetric tendon forces; centred uniform self-weight only, no other loads or restraint; the entered B-region intervals, both web thicknesses, actual stage/strength and supplemental stress bounds are applicable. Separate D-region and construction-stage design.",key=key+"_conf")
-        if st.button("Calculate and save automatic transfer screen",key=key+"_save"):
-            try:
-                ranges=[[float(v.strip()) for v in item.split(":")] for item in regions.split(",") if item.strip()]
-                result=save(project,dict(confirmed=conf,reference=ref,ranges=ranges,tmin_mm=t,transverse_mpa=sy,other_tau_mpa=extra,
-                    limit_source=route,normal_weight_confirmed=nw,limit_mpa=lim,limit_reference=lref,compare_case=compare_case,compare_confirmed=compare_confirmed))
-                status="AUTOMATIC TRANSFER SCREEN CURRENT"
-                st.success("Automatic release calculation saved separately from imported results.")
-            except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as e:st.error(str(e))
+    from core.workflow_ui import edit_review
+    if edit_review(project,result,old,save,key):
+        with st.expander("Automatic release assumptions and reviewed intervals",expanded=not bool(result)):
+            regions=st.text_input("Reviewed B-region intervals (m; start:end, comma separated)",",".join(f"{float(a):g}:{float(b):g}" for a,b in old.get("ranges",[])),placeholder="e.g. 1:2, 4:10 (actual reviewed regions only)",key=key+"_ranges")
+            st.caption("Only these intervals are evaluated. Exclude anchorage, diaphragm, deviator, joint/local discontinuities and unmodeled construction regions; endpoints refer to confirmed bearing axes.")
+            default_t=old.get("tmin_mm",former.get("tmin_mm") or float(project["section"].get("t_web_m",0))*1000 or None)
+            a,b,c=st.columns(3)
+            t=a.number_input("Minimum effective web thickness (mm)",min_value=0.,value=default_t,key=key+"_t")
+            sy=b.number_input("Transverse tensile upper bound (MPa)",min_value=0.,value=old.get("transverse_mpa",former.get("transverse_mpa")),key=key+"_sy")
+            extra=c.number_input("Other absolute shear upper bound (MPa)",min_value=0.,value=old.get("other_tau_mpa",former.get("other_tau_mpa")),key=key+"_tau")
+            st.caption("Web thickness is a candidate linked from existing inputs, not automatically verified. Review effective deductions and supplemental stresses. Enter zero only with documented basis.")
+            routes=["aashto_2020_normal_weight","manual"]
+            route=st.radio("Transfer principal criterion",routes,index=routes.index(old.get("limit_source",routes[0])) if old.get("limit_source",routes[0]) in routes else 0,format_func=lambda x:"AASHTO normal-weight early-age screen" if x==routes[0] else "Manual criterion / demand only",horizontal=True,key=key+"_route")
+            nw=False;lim=None;lref=""
+            if route==routes[0]:
+                nw=st.checkbox("Normal-weight concrete confirmed; use actual fci for conservative early-age screen",value=old.get("normal_weight_confirmed",False),key=key+"_nw")
+                if nw:
+                    try:st.metric("Computed principal tension limit",f"{preset_limit(project,'transfer',True)['limit_mpa']:.3f} MPa")
+                    except ValueError as e:st.warning(str(e))
+            else:
+                lim=st.number_input("Approved transfer tension limit (MPa)",min_value=0.,value=old.get("limit_mpa"),key=key+"_lim")
+                lref=st.text_input("Transfer criterion reference",old.get("limit_reference",""),key=key+"_limref")
+            ref=st.text_area("Actual bearing/geometry, release load history, effective thickness and supplemental stress/criterion reference",old.get("reference",""),key=key+"_ref")
+            ccases=[""]+comparison_cases(project,L)
+            compare_case="";compare_confirmed=False
+            if len(ccases)>1:
+                compare_case=st.selectbox("Optional existing CSiBridge transfer case for comparison",ccases,index=ccases.index(old.get("compare_case","")) if old.get("compare_case","") in ccases else 0,format_func=lambda z:z or "No comparison / no re-import",key=key+"_compare")
+                if compare_case:
+                    compare_confirmed=st.checkbox("Confirmed same actual self-weight-only release and concrete-only resultants (Include Tendon Forces OFF), tension-positive P, V2 vertical, M3 vertical-plane bending; same station/cut-side reference.",key=key+"_compare_confirm")
+            conf=st.checkbox("I confirm released simply supported span; profile endpoints coincide with support axes; one transverse centreline and symmetric tendon forces; centred uniform self-weight only, no other loads or restraint; the entered B-region intervals, both web thicknesses, actual stage/strength and supplemental stress bounds are applicable. Separate D-region and construction-stage design.",key=key+"_conf")
+            if st.button("Calculate and save automatic transfer screen",key=key+"_save"):
+                try:
+                    ranges=[[float(v.strip()) for v in item.split(":")] for item in regions.split(",") if item.strip()]
+                    result=save(project,dict(confirmed=conf,reference=ref,ranges=ranges,tmin_mm=t,transverse_mpa=sy,other_tau_mpa=extra,
+                        limit_source=route,normal_weight_confirmed=nw,limit_mpa=lim,limit_reference=lref,compare_case=compare_case,compare_confirmed=compare_confirmed))
+                    status="AUTOMATIC TRANSFER SCREEN CURRENT"
+                    st.success("Automatic release calculation saved separately from imported results.")
+                except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as e:st.error(str(e))
     st.caption("Saved result: "+status)
     if not result:return
     gov=result["governing"];a,b,c=st.columns(3)

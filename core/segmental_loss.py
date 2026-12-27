@@ -35,11 +35,23 @@ def schedule_rows(model, saved=None):
     return out
 
 
-def validate_schedule(model, schedule):
+def validate_schedule(model, schedule, project=None):
     rows = schedule_rows(model, schedule)
     errs = []
     if not rows or schedule.get("source_fingerprint") != model.get("model_fingerprint") or not schedule.get("confirmed"):
         errs.append("Confirm actual strand sizes, counts, areas and jacking order in Section 2.4.")
+    # New material-linked schedule: current source nominal sizes must still match.
+    # Existing explicitly reviewed uniform or mixed manual schedules remain valid.
+    if project is not None and "material_basis" in schedule:
+        try:
+            basis = {"diameter_mm": float(project["materials"]["strand_diameter_mm"]),
+                     "area_mm2": float(project["materials"]["strand_area_mm2"])}
+            if schedule["material_basis"] != basis or any(
+                float(r["Diameter (mm)"]) != basis["diameter_mm"] or
+                float(r["Strand area (mm²)"]) != basis["area_mm2"] for r in rows):
+                errs.append("Section 1.2 nominal strand size changed; review and confirm the linked schedule.")
+        except (ValueError, TypeError, KeyError):
+            errs.append("Invalid linked nominal strand basis; review 1.2 and 2.4.")
     provided = schedule.get("rows", [])
     if len(provided) != len(rows) or {r.get("Tendon") for r in provided} != {r["Tendon"] for r in rows}:
         errs.append("Tendon schedule does not cover the adopted source.")
@@ -70,13 +82,15 @@ def suggest_lr_stages(rows):
     groups = {}
     for row in rows:
         name = str(row["Tendon"])
-        base, sep, side = name.rpartition("-")
-        if not (sep and base and side.upper() in ("L","R")):
-            return {}
-        sides = groups.setdefault(base, {})
-        if side.upper() in sides:
-            return {}
-        sides[side.upper()] = name
+        import re
+        match=re.fullmatch(r"(.+)-([LR])(\d*)",name,re.IGNORECASE)
+        if not match:return {}
+        base,side,suffix=match.groups()
+        # T1-L1/T1-R1 are pair candidates as well as T1-L/T1-R.
+        # Do not group different suffixes or infer missing counterparts.
+        sides=groups.setdefault((base,suffix),{})
+        if side.upper() in sides:return {}
+        sides[side.upper()]=name
     if not groups or any(set(sides) != {"L","R"} for sides in groups.values()):
         return {}
     return {name: stage for stage,sides in enumerate(groups.values(),1) for name in sides.values()}
@@ -209,7 +223,7 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
             raise ValueError("Document advanced overrides.")
         if not cfg.get("advanced_override") and (cfg.get("creep_multiplier"),cfg.get("shrink_multiplier"),cfg.get("deviator_allowance_rad")) != (1.,1.,.04):
             raise ValueError("Undocumented coefficient overrides.")
-    rows, errors=validate_schedule(model,schedule)
+    rows, errors=validate_schedule(model,schedule,project)
     L, span_errors=source_span(project,model); errors+=span_errors
     if errors: raise ValueError(" ".join(errors))
     if not model.get("valid") or model.get("active_bridge_object") != project["project"]["bridge_object"]:

@@ -1,3 +1,22 @@
+# Segmental Box Girder Pro — COMMERCIAL.SMARTWORKFLOW.1
+
+## Enter once, calculate from the current project
+
+- Use **Project Dashboard → Calculation workflow → Open / Calculate** to open the seven review entry points. Once a calculation basis has been confirmed and remains current, **Calculate** reuses it without repeated input or confirmation. Use **Edit calculation inputs / scope** only to revise an actual assumption. If a source changes, restore prior inputs as proposals, reconfirm applicability and recalculate. Missing actual source data, scope, code applicability and project-specific criteria remain explicit.
+- Section 2.4 and Section 4 share the same actual tendon schedule. Infer integral strand counts from the locked CSI areas and current nominal strand area/diameter in 1.2. Exact area mismatch blocks a linked schedule. A 140 mm² parser-inferred nominal basis may be offered as an explicit material correction only when every imported area and inferred count reconcile; it is never assumed to be supplier data. No CSI source Aps or Pj is changed. Complete L/R name pairs (also L1/R1, etc.) are proposed as simultaneous stages and must be confirmed for actual jacking AND lock-off. Confirmed legacy schedules and mixed sizes remain supported.
+- **Sections 4.1–4.6 and QA:** all seven views read one reconciled incremental loss ledger. Calculate all prestress losses from any tab. Friction, anchorage, net elastic response (with separate grouped jacking ES), creep, shrinkage, relaxation, final Pe/fpe and release ledger use the same jacking-force denominator. Source edits and actual stage dates are centralized; old diagnostic component models are not used as independent design results. The existing 80/100 and 160/200 discretization and independent audit gates are retained; failed runs do not replace the last saved result.
+- Section 4.6 displays the saved current CSI trial SLS factor or unverified app proxy separately from Pe/Pj. The existing detailed handoff / section-force reconciliation remain available below; use an isolated final SLS linear PT case only, not a Pj reduction or a second application of native initial losses.
+- Section 6 reuses imported strength cases, adopted actual section/tendon geometry and current minimum local final fpe. Sections 7–9 reuse saved review inputs, source references, common station extents and current geometry proposals where applicable. Gross polygon candidates for web/path bounds must be checked against actual effective net geometry and B-regions; no automatic reinforcement credit. SLS limits remain tied to actual stage/case, blank criteria = demand only. Saved concrete-only ULS and displacement sources are not re-requested. The dry-joint benchmark/contact/resistance basis and approved railway limits still require actual evidence.
+- Numerical equations and Word report templates/modes are unchanged. The app does not automatically approve the engineering basis, reanalyse the CSI model, complete missing construction data or provide full ULS/code acceptance.
+
+### QA and historical project migration
+
+- 617 automated tests passed (612 prior + 5 new; one existing dependency deprecation warning). Streamlit AppTest exercised all Section 4 tabs, current loss recalculation, initial linked loss calculation, Section 6, member shear/torsion, joint envelope, SLS, automatic transfer and displacement quick recalculation, edit screens, dashboard navigation and saved JSON. No Windows installation test.
+- Historical BG45 B2_SPAN2 source-only JSON: all 16 tendon records, 49,280 mm² and 3,696 normalized FEA rows round-trip exactly. Detected prior Section 1.2 nominal area of 139 mm² versus 3,080 mm² per tendon / inferred 22 strands = 140 mm². Tested explicit source correction and grouped 8-stage schedule, then successful Section 4 calculation on a temporary QA copy using the proposed dates/model assumptions. No numerical BG45 design loss or final design approval is asserted; actual user project/inputs, CSiBridge reanalysis and project-specific acceptance still require review. The historic JSON was not modified or bundled.
+- Keep your existing JSON backup; open it in the new app, confirm genuine missing source items, calculate and save the project again. Current reviewed data is reused; source or model changes invalidate affected results rather than silently using old results.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.AUTODESIGNINPUTS.1
 
 ## Compact, source-linked design inputs

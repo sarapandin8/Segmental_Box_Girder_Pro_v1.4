@@ -22,7 +22,8 @@ def test_m21_header_uses_safe_commercial_card():
 def test_dashboard_uses_professional_wording_without_chapter_prompt():
     src = _src()
     assert "Reference baseline loaded" in src
-    assert "Review current workspace" in src
+    assert "Calculation workflow" in src
+    assert "Open / Calculate" in src
     assert "Baseline keyed" not in src
     assert "Review chapter UI" not in src
 

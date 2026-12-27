@@ -76,7 +76,7 @@ def current_loss_result(project):
             return None
         if tendon_model_fingerprint(working) != tendon_model_fingerprint(model):
             return None
-        if validate_schedule(model, schedule)[1] or source_span(project, model)[1]:
+        if validate_schedule(model, schedule, project)[1] or source_span(project, model)[1]:
             return None
         if result.get("revision") != REVISION or result.get("review_only") is not True:
             return None

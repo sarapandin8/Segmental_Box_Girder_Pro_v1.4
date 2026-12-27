@@ -440,7 +440,7 @@ def add_model(doc,project,table,sheet):
     # Only report count/diameter/order where validated, never use inferred count.
     try:
         schedule=project.get("tendon_layout",{}).get("actual_strand_schedule") or {}
-        sj,errors=validate_schedule(model,schedule)
+        sj,errors=validate_schedule(model,schedule,project)
     except (ValueError,TypeError,KeyError,OverflowError,AttributeError):
         sj=[];errors=["Source schedule not readable."]
     if not errors and sj:

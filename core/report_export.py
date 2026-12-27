@@ -13,7 +13,7 @@ from core.design_summary import snapshot, display_rows
 from core.design_review_report import _render_review_docx
 from core.report_style import REPORT_MODES
 
-RELEASE = "COMMERCIAL.AUTODESIGNINPUTS.1"
+RELEASE = "COMMERCIAL.SMARTWORKFLOW.1"
 
 
 def project_revision(project):
