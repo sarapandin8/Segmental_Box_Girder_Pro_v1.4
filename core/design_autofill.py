@@ -78,7 +78,7 @@ def uls_proposal(project,src,L,model):
         start_m=0.,end_m=L,fc_mpa=float(project["materials"]["fc_mpa"]),
         fpy_mpa=float(project["materials"]["fpy_mpa"]),tendon_count=len(model["tendons"]),
         area_mm2=sum(float(t["area_mm2"]) for t in model["tendons"]),
-        pt_basis=(p["source"]+"; reviewed tendon-inclusive entire-section, actual factored external + secondary resultants only; "
+        pt_basis=(p["source"]+"; reviewed entire-section, actual factored external + secondary PT resultants only (no primary); "
                   "primary PT not added again (engineer confirmation required)."),
         fpe_reference=("Section 4.6 current reconciled final-age loss ledger; minimum sampled local final fpe across adopted tendons; "
                        "representative estimate requires engineer adoption." if value is not None else ""))

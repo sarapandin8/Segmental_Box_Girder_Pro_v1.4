@@ -229,8 +229,8 @@ def snapshot(project, *, issues=None):
     except ERRORS:source_ok=False;bad=None
     sources.append(_row("5","Cross-stage integrity","SOURCE CHECKED" if source_ok else "PACKAGE REVIEW REQUIRED",f"{bad} open source gates; source readiness is not design readiness." if bad is not None else "Source audit unavailable."))
     try:pair=audit_uls_pair(project)
-    except ERRORS:pair={"status":"PAIR SOURCE INVALID","note":"Reimport and review both ULS sources.","cases":[]}
-    sources.append(_row("5","Paired ULS source coverage",pair["status"],pair["note"]))
+    except ERRORS:pair={"status":"PAIR SOURCE INVALID","note":"Optional independent paired-source comparison unavailable.","cases":[]}
+    sources.append(_row("5","Paired ULS source coverage" if pair["cases"] else "Optional paired ULS source coverage",pair["status"],pair["note"]))
     sources.append(_row("5","Prestress reanalysis",handoff["status"] if loss else "LOSS LEDGER NOT CURRENT / UNVERIFIED",
         handoff["note"] if loss else "No report-verified loss result; do not promote recorded handoff to current."))
     linked=bool(loss and source_ok)

@@ -144,7 +144,7 @@ def material_functions(fci, rh, vs_in, curing_age, creep_multiplier=1., shrink_m
     return creep, shrink
 
 
-def _path(t, edges, length, mu, k, da, ep, fj, angle_allowance):
+def _path(t, edges, length, mu, k, da, ep, fj, angle_allowance, *, spatial=False):
     """Piecewise-linear external tendon, mid-cell evaluation, one stressing end.
 
     Physical bends are changes of direction of the adopted 3D chord. Extra
@@ -188,13 +188,18 @@ def _path(t, edges, length, mu, k, da, ep, fj, angle_allowance):
             mid=(lo+hi)/2
             if np.sum((f-after(mid))/ep*ds_route)>da/1000.0: lo=mid
             else: hi=mid
-        fa=after((lo+hi)/2)
-    else: fa=f.copy()
+        trial=(lo+hi)/2
+        fa=after(trial)
+    else:
+        trial=fj;fa=f.copy()
     if reverse: f=f[::-1];fa=fa[::-1]
-    return x,ds,u[:,0],(z[:-1]+z[1:])/2,(y[:-1]+y[1:])/2,f,fa
+    base=(x,ds,u[:,0],(z[:-1]+z[1:])/2,(y[:-1]+y[1:])/2,f,fa)
+    if not spatial:return base
+    return base+({"u":u,"theor":theor[::-1] if reverse else theor,"count":count[::-1] if reverse else count,
+                  "reverse":reverse,"trial":trial,"fj":fj,"z":z,"y":y},)
 
 
-def solve(project, model, schedule, cfg, *, cells=120, steps=120):
+def solve(project, model, schedule, cfg, *, cells=120, steps=120, spatial=False):
     """Return unapproved final-age estimate and force/stress reconciliation.
 
     Single representative concrete age, prismatic uncracked section, all
@@ -261,7 +266,7 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
     if np.any(fj>=fpy): raise ValueError("Imported jack stress reaches material yield; review source.")
     breaks=[float(r["x_m"]) for t in ts for p in ("vertical_profile","horizontal_profile") for r in t[p]]
     edges=np.unique(np.round(np.r_[np.linspace(0,L,cells+1),breaks],9))
-    paths=[_path(t,edges,L,mu,k,da,Ep,fj[i],angle) for i,t in enumerate(ts)]
+    paths=[_path(t,edges,L,mu,k,da,Ep,fj[i],angle,spatial=spatial) for i,t in enumerate(ts)]
     x=paths[0][0]
     ds=np.array([p[1] for p in paths]); cos=np.array([p[2] for p in paths])
     ecc=np.array([p[3]-yt for p in paths]); side=np.array([p[4] for p in paths])
@@ -354,7 +359,7 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
            "fpe release avg (MPa)":float(release_avg[i]),"Pe release (kN)":float(release_pe[i]),
            "fpe avg (MPa)":float(mean[i]),"fpe min (MPa)":float(stress[i].min()),"Pe (kN)":float(pe[i]),
            "Final loss (%)":float(100*(1-pe[i]/pj[i]))})
-    return {"revision":REVISION,"span_m":L,"pj_kn":total_pj,"pe_kn":total_pe,
+    result={"revision":REVISION,"span_m":L,"pj_kn":total_pj,"pe_kn":total_pe,
             "release_pe_kn":float(release_pe.sum()),
             "release_fpe_mpa":float(np.dot(aps,release_avg)/aps.sum()),
             "release_loss_pct":100*(1-float(release_pe.sum())/total_pj),
@@ -365,6 +370,15 @@ def solve(project, model, schedule, cfg, *, cells=120, steps=120):
             "components":{c:float(np.dot(aps,v)/aps.sum()) for c,v in losses.items()},
             "review_only":True,"steps":len(trace)-1,
             "fcgp_transfer_avg_mpa":float(np.dot(aps,avg(history[0][1]))/aps.sum())}
+
+    if spatial:
+        shift=stress-fa
+        if not np.allclose(shift,shift[:,:1],rtol=1e-10,atol=1e-7):
+            raise ValueError("Local effective stress does not obey the adopted compatibility model.")
+        result["spatial"]={"edges":edges,"paths":{t["tendon"]:{**paths[i][7],"ds":ds[i],
+            "shift":float(shift[i,0]),"aps":float(aps[i])} for i,t in enumerate(ts)},
+            "k":k,"allowance":mu*angle}
+    return result
 
 
 def input_fingerprint(project,model,schedule,cfg):

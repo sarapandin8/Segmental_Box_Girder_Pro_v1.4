@@ -5,6 +5,7 @@ from core.fea_results import read_csibridge_force_workbook
 from core.dxf_geometry_review import current_record
 from core.joint_envelope import source_extrema, context, save, current, source, geometry_reconciliation
 from core.uls_source_roles import validate_concrete_uls_role
+from core.shared_uls import ROUTE, LABEL, BASIS, CONFIRM
 from core.shear_torsion_figures import ordered_rows
 
 def table(rows):
@@ -78,20 +79,20 @@ def render_joint_envelope(project,epoch):
     if rec:show_result(rec)
     elif project.get("joint_envelope_review"):st.info("Previous result excluded from current design report. Recalculate after source or project changes.")
     st.markdown("#### 1. ULS force source")
-    st.caption("Export Bridge Object Forces, Entire Bridge Section, Include Tendon Forces OFF, kN, m units. Include all governing factored cases and both Max/Min. Keep the existing flexure source unchanged.")
-    if not project.get("joint_uls_source") or st.checkbox("Import / replace saved concrete-only ULS source",key=k+"_edit_source"):
+    choices=[ROUTE,"dedicated"]
+    default=saved_c.get("source",ROUTE)
+    choice=st.radio("Force source",choices,index=choices.index(default) if default in choices else 0,
+                    format_func=lambda v:LABEL+" — no new upload" if v==ROUTE else "Advanced: independently verified concrete-only ULS",key=k+"_choice")
+    if choice==ROUTE:
+        st.caption(BASIS)
+    elif not project.get("joint_uls_source") or st.checkbox("Replace saved dedicated ULS workbook",key=k+"_edit_source"):
         f=st.file_uploader("Dedicated concrete-only ULS workbook",type=["xlsx","xls"],key=k+"_file")
         if st.button("Import dedicated ULS source",disabled=f is None,key=k+"_import"):
             try:
                 a=read_csibridge_force_workbook(f.getvalue(),filename=f.name,stage="uls")
                 if a["bridge_objects"]!=[project["project"]["bridge_object"]]:raise ValueError("Bridge object mismatch.")
-                project["joint_uls_source"]=a
-                st.success("Dedicated source saved; confirmation is still required.")
+                project["joint_uls_source"]=a;st.success("Dedicated source saved.")
             except Exception as e:st.error(str(e))
-    choices=["existing"]+(["dedicated"] if project.get("joint_uls_source") else [])
-    default=saved_c.get("source","dedicated" if "dedicated" in choices else "existing")
-    choice=st.radio("Force source",choices,index=choices.index(default) if default in choices else 0,
-                    format_func=lambda v:"Existing Section 5 ULS (preview unless verified concrete-only)" if v=="existing" else "Dedicated ULS (concrete-only export)",key=k+"_choice")
     if saved_c and choice!=saved_c.get("source"):
         # Keep geometry / criteria as proposals, do not reuse the old run identity.
         saved_c.pop("run_reference",None)
@@ -130,7 +131,7 @@ def render_joint_envelope(project,epoch):
     with st.form(k+"_form"):
         c["joint_type"]=st.selectbox("Joint type",["Choose joint type","match-cast dry","match-cast epoxy"],index=["Choose joint type","match-cast dry","match-cast epoxy"].index(saved_c.get("joint_type","Choose joint type")))
         c["run_reference"]=st.text_input("Analysis run / final prestress reference",saved_c.get("run_reference",rp["reference"]))
-        c["source_confirmed"]=st.checkbox("I verified concrete-only resultants (Include Tendon Forces OFF), axis V2 vertical / V3 lateral, final prestress, primary PT contribution and all factored combinations/cut coverage including between cuts and concentrated actions.",value=False)
+        c["source_confirmed"]=st.checkbox((CONFIRM if choice==ROUTE else "I verified dedicated concrete-only resultants, axes, final prestress and primary contribution exactly once.")+" Verified cut coverage including between cuts and concentrated actions.",value=False)
         a,b,d=st.columns(3)
         c["ao_min_m2"]=a.number_input("Minimum Ao (m²)",min_value=0.0,value=float(saved_c.get("ao_min_m2",member.get("ao_min_m2",void))),format="%.4f")
         c["web_length_max_m"]=b.number_input("Maximum web shear-flow path length (m)",min_value=0.0,value=float(saved_c.get("web_length_max_m",0)),format="%.4f")
@@ -141,7 +142,7 @@ def render_joint_envelope(project,epoch):
         c["bound_reference"]=st.text_area("Geometry / distribution / typical-joint scope reference",saved_c.get("bound_reference",f"Adopted 7.6 web key drawing; Section 2 stored inclination and candidate enclosed area. Verify all typical-joint path and distribution bounds."))
         c["bounds_confirmed"]=st.checkbox("I verified these lower/upper bounds, web force distribution, single-cell shear-flow model and uniform typical joint applicability; no slab-key global vertical credit.",value=False)
         st.markdown("#### 3. Joint contact stress")
-        st.caption("Automatic review uses concrete-only P, M2, M3 at actual cuts in the uniform typical-joint interval. Full-span shear/torsion demand remains conservative; special joints outside the reviewed scope are excluded from contact verification. No extra Pe is added.")
+        st.caption("Automatic review uses concrete-only P, M2, M3 at actual cuts in the uniform typical-joint interval. Full-span shear/torsion demand remains conservative; special joints outside the reviewed scope are excluded from contact verification. Primary P and M3 are included once in the derived ULS route; no extra Pe is added to the already concrete-only demand or final SLS.")
         routes=["none","elastic_uls","external_verified"]
         c["contact_mode"]=st.radio("Contact evaluation route",routes,index=routes.index(saved_c.get("contact_mode","none")),format_func=lambda v:{"none":"Not evaluated (demand only)","elastic_uls":"App elastic ULS cut-bound screen","external_verified":"Independent verified joint-contact analysis"}[v])
         a,b=st.columns(2)

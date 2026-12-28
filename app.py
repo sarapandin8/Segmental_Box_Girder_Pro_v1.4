@@ -12077,9 +12077,10 @@ def _render_fea_import_hub() -> None:
     st.markdown(
         '<div class="note-box"><b>FEA.5D source policy:</b> upload separate CSiBridge <b>ULS</b>, '
         '<b>Transfer Stage</b>, and <b>Final Service SLS</b> Bridge Object Forces workbooks. This page validates and '
-        'stores source data only; Sections 6–9 are not yet connected.</div>',
+        'stores original source data; Section 7 can reuse the ULS import without re-uploading.</div>',
         unsafe_allow_html=True,
     )
+    st.info("Design workflow: ULS = external actions + secondary prestress (no primary); final SLS = total prestress (primary + secondary). Section 7 adds primary PT once from the adopted tendon profiles and current Section 4 losses; Section 6 and final SLS retain the original imported values. Verify this basis for each imported model.")
     _render_fea_csibridge_source_guide()
     st.caption("CSiBridge table tree: ANALYSIS RESULTS → Structure Output → Other Output Items → Bridge Object Forces. To filter one span, open the table and use Format-Filter-Sort → Filter Table (BridgeObj), then File → Export Current Table → To Excel.")
     with st.expander("Source import and envelope policy", expanded=False):
@@ -12518,8 +12519,8 @@ def _render_fea_source_qa() -> None:
             return "CONNECTED" if downstream_status == "CONNECTED" and module in connected_modules else "NOT CONNECTED"
 
         downstream_rows = [
-            ["6 ULS Flexure", "ULS P–M3", "SOURCE READY" if uls_ready else "SOURCE BLOCKED", current_uls_review(D)[1], "Section 6 restricted PT-only P–M3 projection. Requires confirmed tendon-inclusive ULS source; bounds are not simultaneous states. No biaxial design approval."],
-            ["7 ULS Shear / Torsion", "ULS V2–T", "SOURCE READY" if uls_ready else "SOURCE BLOCKED", connection("7 ULS Shear / Torsion"), "Select a verified SINGLE STATE or separately approved conservative component-bound V2–T route before design demand adoption."],
+            ["6 ULS Flexure", "ULS P–M3", "SOURCE READY" if uls_ready else "SOURCE BLOCKED", current_uls_review(D)[1], "Section 6 restricted PT-only P–M3 projection. Requires confirmed external + secondary ULS source (primary excluded); bounds are not simultaneous states. No biaxial design approval."],
+            ["7 ULS Shear / Torsion", "ULS V2–T", "SOURCE READY" if uls_ready else "SOURCE BLOCKED", current_member_review(D)[1], "Section 5 external + secondary ULS with primary effective PT added once from Sections 2.4/4.1; review B-region scope."],
             ["8 SLS Stress", "Transfer + Final Service forces", "SOURCE READY" if transfer_ready and service_ready and station_ready else "SOURCE BLOCKED", current_sls_review(D)[1], "Section 8 computes gross normal stress from confirmed concrete-only P, M2, M3. Review limits and excluded cuts; no complete design adoption."],
             ["9 Deflection", "Separate transfer / final service / live displacement exports", "SOURCE READY" if current_deflection_review(D)[0] else ("SOURCE / REVIEW PENDING" if D.get("deflection_sources") else "SOURCE MISSING"), current_deflection_review(D)[1], "Sampled vertical displacement review uses explicitly mapped actual cases and project criterion; no staged solver."],
         ]
@@ -12538,7 +12539,7 @@ def _render_fea_source_qa() -> None:
         show_engineering_table(pd.DataFrame(downstream_rows, columns=["Downstream section", "Required source / route", "Source gate", "Connection status", "Open adoption requirement"]))
         st.markdown(
             '<div class="warn-box"><b>Connection guard:</b> SOURCE READY means the input package passed source QA only. '
-            'It does not mean the design section is calculated, code-complete, or passing. Section 6 is a restricted P–M3 review, Section 7 requires dedicated concrete-only source and review, and Section 8 is a partial normal-stress review; '
+            'It does not mean the design section is calculated, code-complete, or passing. Section 6 is a restricted P–M3 review, Section 7 uses Section 5 ULS plus primary PT from Section 4, or an independently verified dedicated source, and Section 8 is a partial normal-stress review; '
             'Section 9 additionally needs a displacement source.</div>',
             unsafe_allow_html=True,
         )

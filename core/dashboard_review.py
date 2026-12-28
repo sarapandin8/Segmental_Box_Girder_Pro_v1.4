@@ -14,7 +14,7 @@ from core.joint_envelope import current as joint_current
 from core.design_summary import summarize_checks, auto_transfer_rows, DRAFT
 
 MODULES = {
-    "flexure": ("6 ULS Flexure", "6.1 Basis", "ULS P–M3", "Review actual tendon-inclusive strength cases, adopted section and effective tendon stress."),
+    "flexure": ("6 ULS Flexure", "6.1 Basis", "ULS P–M3", "Review actual external + secondary PT strength cases (primary excluded), adopted section and effective tendon stress."),
     "member": ("7 ULS Shear / Torsion", "7.1 Basis", "Member shear / torsion", "Review concrete-only strength source, web geometry, provided reinforcement and B-region scope."),
     "joint": ("7 ULS Shear / Torsion", "7.7 Conservative Joint Envelope", "Typical joint / shear keys", "Review actual shear-key resistance, approved contact criteria and effective joint geometry."),
     "sls": ("8 SLS Stress", "8.1 Basis", "SLS normal / principal stress", "Review actual transfer and service resultants, stage stress limits and local exclusions."),

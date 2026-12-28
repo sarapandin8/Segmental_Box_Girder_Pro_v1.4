@@ -37,8 +37,9 @@ def context(p):
     return digest({k:p.get(k) for k in ("project","materials","section","prestress","tendon_layout","criteria","loads","load_components","bridge_model","fea_results","joint_uls_source","dxf_geometry_reviews")})
 
 def evaluate(project,c):
-    validate_concrete_uls_role(project,"dedicated")
-    ex=source_extrema(project,"dedicated");src=source(project,"dedicated")
+    choice=c.get("source","dedicated")
+    validate_concrete_uls_role(project,choice)
+    ex=source_extrema(project,choice);src=source(project,choice)
     if c.get("confirmed") is not True or not all(str(c.get(k,"")).strip() for k in ("run_reference","geometry_reference","resistance_reference","fpc_reference")):
         raise ValueError("Confirm concrete-only strength actions, approved member scope/geometry, resistance basis and unfactored fpc lower bound.")
     p=project["project"];m=project["materials"]
@@ -94,6 +95,11 @@ def evaluate(project,c):
             v_row=int(rv["SourceRow"]),t_row=int(rt["SourceRow"]),v_step=rv["StepType"] or "Single",t_step=rt["StepType"] or "Single",
             v_cap_dc=v/(phi*vn_cap),dimension_dc=dim/dim_limit,dimension_mpa=dim,
             av_web_mm2_mm=av,at_mm2_mm=at,web_combined_mm2_mm=av+at,al_mm2=al))
+    if choice=="shared_secondary":
+        byrow={int(a["SourceRow"]):a for a in src["records"]}
+        for row in rows:
+            a=byrow[row["v_row"]]
+            row.update(v_fea_signed_kn=a["FEA_V2"],vp_kn=a["Primary_V2"],v_design_signed_kn=a["V2"])
     checks={"Concrete shear cap":"v_cap_dc","Section dimensions":"dimension_dc","Shear per web Av/s":"av_web_mm2_mm",
             "Torsion per wall At/s":"at_mm2_mm","Combined each web":"web_combined_mm2_mm","Additional perimeter Al":"al_mm2","Lateral shear (not checked)":"v3_kn"}
     gov={label:deepcopy(max(rows,key=lambda r:r[k])) for label,k in checks.items()}
@@ -110,7 +116,7 @@ def evaluate(project,c):
     status="EXCEEDS LIMITED MEMBER SCREEN" if failed else "REQUIREMENTS ONLY — REBAR NOT REVIEWED" if provided is None else "WITHIN LIMITED MEMBER SCREEN — REVIEW ONLY"
     result=dict(version=VERSION,source=ex,status=status,fc_mpa=fc,fy_mpa=fy,phi=phi,k=k,vc_kn=vc,vn_cap_kn=vn_cap,dimension_limit_mpa=dim_limit,d_mm=d,
                 av_min_web_mm2_mm=av_min_web,spacing_screen_mm=spacing,rows=rows,governing=gov,requirements=req,provided=provided,
-                included_cuts=len({(r["cut"],r["x_m"],r["side"]) for r in rows}),limits=LIMITATIONS)
+                included_cuts=len({(r["cut"],r["x_m"],r["side"]) for r in rows}),limits=([LIMITATIONS[0],src["force_basis"],*LIMITATIONS[2:]] if choice=="shared_secondary" else LIMITATIONS))
     result["numeric_audit"]=member_audit(src["records"], c, result, h)
     return result
 
@@ -126,6 +132,6 @@ def current(project):
     try:
         if r["result"]["version"]!=VERSION or r["fingerprint"]!=digest({k:v for k,v in r.items() if k!="fingerprint"}):return None,"INVALID SAVED MEMBER REVIEW"
         if r["context"]!=context(project):return None,"STALE — SOURCE OR PROJECT CHANGED"
-        validate_concrete_uls_role(project,"dedicated")
+        validate_concrete_uls_role(project,r["config"].get("source","dedicated"))
         return r,r["result"]["status"]
     except (ValueError,TypeError,KeyError,ArithmeticError):return None,"INVALID / STALE — REVIEW REQUIRED"

@@ -156,15 +156,23 @@ def member_force_chart(project, result, config, component, case=None):
     from core.joint_envelope import source
     if component not in ("V2","T"):
         raise ValueError("Member force diagram requires V2 or T.")
-    payload=source(project,"dedicated")
-    if payload["sha256"]!=result["source"]["sha256"]:
+    choice=config.get("source","dedicated")
+    payload=source(project,choice)
+    if payload["sha256"]!=result["source"]["sha256"] or payload.get("derived_fingerprint")!=result["source"].get("derived_fingerprint"):
         raise ValueError("Member force source changed; recalculate the review.")
     data=case_force_data(force_stage_data(payload,"uls",project["project"]["bridge_object"]),case)
     v=data["components"][component];x=[k[0] for k in data["keys"]]
     def labels(rows):
         return [f"{r['OutputCase']} / {r['StepType'] or 'Single'} · Cut {r['SectCutNum']} {r['LocType']} · Excel row {r['SourceRow']}" for r in rows]
     fig=go.Figure()
-    envelope(fig,x,v["lo"],v["hi"],lo_custom=labels(v["lo_rows"]),hi_custom=labels(v["hi_rows"]))
+    envelope(fig,x,v["lo"],v["hi"],names=("Design Min","Design Max") if choice=="shared_secondary" else ("Envelope Min","Envelope Max"),lo_custom=labels(v["lo_rows"]),hi_custom=labels(v["hi_rows"]))
+    if choice=="shared_secondary" and component=="V2":
+        raw=project["fea_results"]["stage_imports"]["uls"]
+        base=case_force_data(force_stage_data(raw,"uls",project["project"]["bridge_object"]),case)["components"]["V2"]
+        line(fig,x,base["lo"],"FEA Min (no primary PT)",color="#687483",dash="dash",mode="lines")
+        line(fig,x,base["hi"],"FEA Max (no primary PT)",color="#687483",dash="dot",mode="lines")
+        primary={a["Cut"]:a["V2"] for a in payload["primary_actions"]}
+        line(fig,x,[primary[k[1]] for k in data["keys"]],"Primary Vp × 1.0",color=THIRD,dash="dash")
     scope=[config["start_m"],config["end_m"]];extent=[x[0],x[-1]]
     if component=="V2":
         cap=result["phi"]*result["vn_cap_kn"]
@@ -173,7 +181,7 @@ def member_force_chart(project, result, config, component, case=None):
     extrema(fig,x,v["lo"],"Min",kind="min",custom=labels(v["lo_rows"]))
     extrema(fig,x,v["hi"],"Max",custom=labels(v["hi_rows"]))
     title,axis=("ULS member shear — V2","Shear force (kN)") if component=="V2" else ("ULS member torsion — T","Torsion (kN·m)")
-    return layout(fig,title,axis,subtitle=f"{data['bridge']} · {case or 'All reviewed ULS cases'} · dedicated concrete-only source",
+    return layout(fig,title,axis,subtitle=f"{data['bridge']} · {case or 'All reviewed ULS cases'} · "+("Section 5 + primary PT" if choice=="shared_secondary" else "dedicated concrete-only source"),
                   extent=extent,scope=scope)
 
 

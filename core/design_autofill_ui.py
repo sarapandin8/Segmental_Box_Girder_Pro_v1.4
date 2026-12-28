@@ -92,7 +92,7 @@ def render_uls_basis(project,src,L,cuts,model,old,key):
         f"positive M3 → {'top' if sign==1 else 'bottom'} compression. Change in advanced settings.")
     # No silent auto-approval. Changing *any* candidate or scope requires fresh confirmation.
     st.markdown("**Engineer confirmation**")
-    st.caption("Confirm actual model/run and selected factored cases; entire-section Include Tendon Forces ON, external + secondary PT only; "
+    st.caption("Confirm actual model/run and selected factored cases; entire-section external + secondary PT only (primary excluded; verify actual combination, not toggle alone); "
         "P tension positive, centroidal moments and indicated M3 sign; full effective polygon, actual prismatic cut interval and both sides; "
         "normal-weight concrete; simply supported full-span external tendons, Ns=0, actual anchor lengths. Confirm wall ratio covers all applicable net walls and reviewed fpe. "
         "M2, reinforcement, joints, local/stability and ultimate tendon geometry remain outside this screen.")

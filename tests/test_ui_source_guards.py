@@ -1434,5 +1434,7 @@ def test_fea_guide_documents_exact_export_contract_above_uploads():
     assert hub.index("_render_fea_csibridge_source_guide()") < hub.index("st.file_uploader(")
     assert 'type=["xlsx"], key=f"fea_{stage}_workbook_upload"' in hub
     assert "_sync_fea_stage_upload(uploaded, stage)" in hub
-    assert "Sections 6–9 are not yet connected" in hub
+    assert "Section 7 can reuse the ULS import without re-uploading" in hub
+    assert "ULS = external actions + secondary prestress (no primary)" in hub
+    assert "final SLS = total prestress" in hub
     assert "COMMERCIAL.FEA.GUIDE.1" in src

@@ -8,14 +8,18 @@ def _action_identity(payload):
     return sorted(tuple(str(r.get(k,"")) for k in cols) for r in payload.get("records",[]))
 
 def validate_concrete_uls_role(project, choice):
+    if choice=="shared_secondary":
+        from core.shared_uls import derive
+        derive(project)
+        return
     if choice!="dedicated":
-        raise ValueError("Section 5 ULS is the tendon-inclusive flexure route. Import a separate concrete-only ULS workbook (Include Tendon Forces OFF).")
+        raise ValueError("Choose the derived Section 5 external + secondary route, or import a separate concrete-only ULS workbook with independently verified actions. Raw Section 5 alone does not include primary PT.")
     a=project.get("joint_uls_source",{})
     b=project.get("fea_results",{}).get("stage_imports",{}).get("uls",{})
     if not a.get("records"):
         raise ValueError("Import a dedicated concrete-only ULS workbook.")
     if b.get("records") and ((a.get("sha256") and a.get("sha256")==b.get("sha256")) or _action_identity(a)==_action_identity(b)):
-        raise ValueError("ULS source-role conflict: concrete-only and tendon-inclusive results are identical. Re-export separate force data with the correct Include Tendon Forces setting.")
+        raise ValueError("ULS source-role conflict: dedicated and Section 5 results are identical. Re-export separate force data with the correct Include Tendon Forces setting.")
 
 
 def audit_uls_pair(project):
@@ -32,7 +36,7 @@ def audit_uls_pair(project):
     bridge=p.get("bridge_object","")
     a=project.get("fea_results",{}).get("stage_imports",{}).get("uls",{})
     b=project.get("joint_uls_source",{})
-    result={"status":"PAIR SOURCE MISSING","note":"Separate tendon-inclusive and concrete-only ULS imports are required.", "cases":[],
+    result={"status":"PAIR SOURCE MISSING","note":"Optional independent comparison requires both exports; not required for the shared Section 5 + primary PT route.", "cases":[],
             "matched":0,"inclusive_only":0,"concrete_only":0,"inclusive_rows":0,"concrete_rows":0}
     if not a.get("records") or not b.get("records"):return result
     for role,payload in (("Tendon-inclusive",a),("Concrete-only",b)):

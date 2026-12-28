@@ -132,7 +132,7 @@ def _add_flexure(doc,r,state,source=None):
     doc.add_paragraph("RESTRICTED PT-ONLY P–M3 REVIEW — not biaxial or complete code acceptance.")
     for name,k in (("Analysis run","run_reference"),("Strength and PT basis","pt_basis"),("Geometry applicability","geometry_reference"),("Effective stress reference","fpe_reference")):
         doc.add_paragraph(f"{name}: {c[k]}")
-    doc.add_paragraph(f"Imported extent {r['span_m']:.3f} m; interval {c['start_m']:.3f}–{c['end_m']:.3f} m; {r['included_cuts']}/{r['total_cuts']} cuts per case. Excluded cases: {', '.join(r['excluded_cases']) or 'none'}. P tension positive; positive M3 compresses {'top' if c['m3_sign']==1 else 'bottom'}. Confirmed entire-section tendon-inclusive external + secondary demands.")
+    doc.add_paragraph(f"Imported extent {r['span_m']:.3f} m; interval {c['start_m']:.3f}–{c['end_m']:.3f} m; {r['included_cuts']}/{r['total_cuts']} cuts per case. Excluded cases: {', '.join(r['excluded_cases']) or 'none'}. P tension positive; positive M3 compresses {'top' if c['m3_sign']==1 else 'bottom'}. Confirmed entire-section external + secondary PT demands; primary excluded.")
     _table(doc,["Parameter","Review basis"],[
         ("Tendons / total Aps",f"{r['tendon_count']} / {r['area_mm2']:,.1f} mm²"),
         ("fpe / fpy / fc",f"{r['fpe']:.2f} / {r['fpy']:.2f} / {r['fc']:.2f} MPa ({c['fpe_mode']})"),
@@ -270,6 +270,10 @@ def _add_member_review(doc,project,review=None):
     r=record["result"];c=record["config"];q=r["requirements"]
     doc.add_paragraph(r["status"]+" — B-region review only; not a dry-joint or complete design acceptance.")
     doc.add_paragraph(f"Source: {r['source']['filename']} / SHA {r['source']['sha256'][:12]}; {r['included_cuts']} actual cuts, {r['source']['cases']} cases, interval {c['start_m']:.3f}–{c['end_m']:.3f} m. Analysis reference: {c['run_reference']}.")
+    if r["source"].get("route")=="shared_secondary":
+        doc.add_paragraph(r["source"]["force_basis"])
+        g=r["governing"]["Concrete shear cap"]
+        doc.add_paragraph(f"Primary shear: Vp = Σ Pe,i · Δdp,i / Δs,i; Pe,i = Aps,i fpe,i / 1000 (kN). AASHTO LRFD 2020 Art. 5.12.5.3.8b, factor 1.0. Governing signed Vu = V2,FEA + Vp = {g['v_fea_signed_kn']:,.2f} + ({g['vp_kn']:,.2f}) = {g['v_design_signed_kn']:,.2f} kN. Both Min and Max are shifted separately. Symmetric tendon lateral/torsional actions cancel; V3 and T are unchanged. Derived trace: {r['source']['derived_fingerprint'][:16]}.")
     for label,key in (("Geometry","geometry_reference"),("Resistance","resistance_reference"),("fpc","fpc_reference")):
         doc.add_paragraph(label+" evidence: "+c[key])
     _table(doc,["Parameter","Adopted review value"],[
@@ -299,8 +303,8 @@ def _add_member_review(doc,project,review=None):
     doc.add_paragraph("Figure 7-M1. Governing case at each actual cut. No interpolation or coincident extrema assumed.",style="Caption")
     from visualization.report_span_figures import member_force_chart, png
     for comp,caption in (
-        ("V2","Signed shear envelope from the dedicated ULS source. Orange ±φVn,max is the concrete shear cap only within the reviewed B-region; not the actual reinforcement-dependent resistance."),
-        ("T","Signed torsion envelope from the dedicated ULS source. No independent torsional resistance is established by this member review; see combined dimension and reinforcement checks.")):
+        ("V2","Signed design shear envelope. For shared ULS, dashed grey is FEA and purple is primary Vp. Orange ±φVn,max is the concrete shear cap only within the reviewed B-region; not the actual reinforcement-dependent resistance."),
+        ("T","Signed design torsion envelope. For the shared route, primary torsion cancels and the raw FEA torsion is unchanged. No independent torsional resistance is established by this member review; see combined dimension and reinforcement checks.")):
         try:
             image=png(member_force_chart(project,r,c,comp))
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
@@ -308,7 +312,7 @@ def _add_member_review(doc,project,review=None):
             continue
         doc.add_picture(image,width=Inches(CONTENT_WIDTH))
         doc.paragraphs[-1].paragraph_format.keep_with_next=True
-        doc.add_paragraph("Figure 7-"+comp+". "+caption+" Grey areas lie outside the reviewed B-region.",style="Caption")
+        doc.add_paragraph("Figure 7-"+comp+". "+caption+" Grey areas lie outside the reviewed B-region. Lines connect sampled cuts; actual deviator jumps may lie between cuts.",style="Caption")
     doc.add_heading("7.3 Shear and torsion reinforcement demand",2)
     doc.add_paragraph("Symmetric vertical shear only; torsion steel is added to web shear steel and required in each exterior wall. Minimum shear steel and strict spacing screen follow 5.7.2.5/6; no torsion threshold waiver or Al reduction.")
     _table(doc,["Reviewed requirement","Governing value"],[
@@ -408,6 +412,8 @@ def _add_joint_envelope(doc,project,review=None):
     r=record["result"];c=record["config"];x=r["extrema"]
     doc.add_paragraph(f"Joint type: {c['joint_type']}. Analysis run: {c['run_reference']}. Drawing: {r['geometry']['drawing_reference']}.")
     doc.add_paragraph(f"Concrete-only force source (engineer confirmed): {x['filename']} / {x['sha256'][:12]}; {x['cases']} cases, {x['cuts']} cuts, {x['rows']} rows; imported extent {x['extent_m'][0]:.3f}–{x['extent_m'][1]:.3f} m.")
+    if x.get("route")=="shared_secondary":
+        doc.add_paragraph(x["force_basis"]+" Primary P and M3 are included in the ULS joint contact input; local opening and special joints are not established.")
     doc.add_heading("7.7.1 Conservative demand envelope",3)
     _table(doc,["Component","Abs. max / units","Governing source / step","x (m) / cut / Excel row"],[
         (k,f"{v['absolute']:.2f} "+("kN·m" if k=="T" else "kN"),f"{v['case']} / {v['step']}",f"{v['x_m']:.3f} / {v['cut']} / {v['row']} ({v['side']})") for k,v in x["components"].items()],[.85,1.4,2.05,2.3])
@@ -709,7 +715,7 @@ def _render_review_docx(project, summary, *, mode, revision=None):
         ("9 Deflection",reviews["deflection"][1])
     ],report_handoff_status(project))
     pair=summary["uls_pair"]
-    doc.add_heading("5.5 Paired ULS source coverage",2)
+    doc.add_heading("5.5 Optional paired ULS source coverage",2)
     doc.add_paragraph(pair["status"]+". "+pair["note"])
     if pair["cases"]:
         _table(doc,["Output case","Matched rows","Inclusive only","Concrete only"],[(a["Case"],a["Matched rows"],a["Inclusive only"],a["Concrete only"]) for a in pair["cases"]],[3,1.2,1.2,1.2])

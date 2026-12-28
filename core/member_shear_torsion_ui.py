@@ -2,7 +2,8 @@
 import pandas as pd
 import streamlit as st
 from core.fea_results import read_csibridge_force_workbook
-from core.joint_envelope import source_extrema
+from core.joint_envelope import source_extrema, source
+from core.shared_uls import ROUTE, LABEL, BASIS, CONFIRM
 from core.uls_source_roles import validate_concrete_uls_role, audit_uls_pair
 from core.member_shear_torsion import current, save, context
 from core.shear_torsion_figures import ordered_rows
@@ -20,6 +21,14 @@ def show_result(rec, sub="7.1 Basis", project=None):
     c.metric("Combined — each web",f"{q['web_combined_mm2_mm']:.3f} mm²/mm")
     st.caption(f"Spacing screen ≤ {r['spacing_screen_mm']:.1f} mm; {r['included_cuts']} actual cuts in the reviewed B-region. Max |V3| {q['v3_kn']:,.1f} kN is reported but not checked.")
     st.dataframe(pd.DataFrame([dict(Check=k,Case=v["case"],Station_m=v["x_m"],Cut=v["cut"],Side=v["side"],Vu_kN=v["vu_kn"],Tu_kNm=v["tu_knm"],V_step=v["v_step"],T_step=v["t_step"],V_row=v["v_row"],T_row=v["t_row"]) for k,v in r["governing"].items()]),hide_index=True,use_container_width=True)
+    if r["source"].get("route")==ROUTE:
+        g=r["governing"]["Concrete shear cap"]
+        st.info(f"Governing signed shear: FEA {g['v_fea_signed_kn']:,.1f} + primary Vp {g['vp_kn']:,.1f} = {g['v_design_signed_kn']:,.1f} kN.")
+        with st.expander("Primary PT actions at actual cuts"):
+            st.dataframe(pd.DataFrame(r["source"]["primary_actions"]),hide_index=True,use_container_width=True)
+        if project is not None:
+            from core.shared_uls import derive
+            st.download_button("Download local tendon force trace (CSV)",pd.DataFrame(derive(project)["primary_tendon_trace"]).to_csv(index=False).encode("utf-8-sig"),"primary_tendon_trace.csv","text/csv",key="primary_trace_"+sub)
     if r["provided"]:
         st.dataframe(pd.DataFrame([{"Comparison":k,"D/C":r["provided"][k]} for k in ("web_dc","flange_dc","al_dc","spacing_dc")]),hide_index=True,use_container_width=True)
     else:st.info("No current actual reinforcement comparison. Requirements only.")
@@ -34,7 +43,7 @@ def show_result(rec, sub="7.1 Basis", project=None):
               else "No standalone torsion resistance is established by this review; see combined dimension D/C and steel requirements below.")
         try:
             show_report_span(member_force_chart(project,r,rec["config"],component,case),f"member_force_{component}",
-                "Native signed demand at actual cuts of the dedicated concrete-only ULS source. Grey areas lie outside the reviewed B-region. "+note)
+                "Signed concrete-only demand at actual cuts. Grey areas lie outside the reviewed B-region. Lines connect sampled cuts; actual deviator jumps may lie between cuts. "+note)
         except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
             st.warning("Member force diagram withheld: "+str(exc))
     kinds=("dc","transverse","al") if sub in ("7.3 Shear Check","7.4 Torsion Check","7.5 Reinforcement") else ("dc","al")
@@ -87,43 +96,52 @@ def render_member_review(project,sub,epoch):
     if not edit_review(project,rec,old,save,k):
         show_result(rec,sub,project);return
     st.caption("AASHTO LRFD 2020 Art. 5.12.5.3.8a-e — alternative segmental member shear/torsion procedure. Normal-weight concrete; symmetric single-cell, no torsion waiver, no assumed longitudinal PT credit.")
-    if not project.get("joint_uls_source") or st.checkbox("Import / replace saved concrete-only ULS source",key=k+"_edit_source"):
-        f=st.file_uploader("Dedicated concrete-only ULS workbook (member and joint)",type=["xlsx","xls"],key=k+"_file")
-        if st.button("Import dedicated concrete-only ULS source",disabled=f is None,key=k+"_import"):
-            try:
-                a=read_csibridge_force_workbook(f.getvalue(),filename=f.name,stage="uls")
-                if a.get("bridge_objects")!=[project["project"]["bridge_object"]]:raise ValueError("Bridge object mismatch.")
-                project["joint_uls_source"]=a;st.success("Dedicated ULS source imported; verify force basis.")
-            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    choices=[ROUTE,"dedicated"]
+    default=old.get("source","dedicated" if old and project.get("joint_uls_source") else ROUTE)
+    choice=st.radio("ULS force basis",choices,index=choices.index(default) if default in choices else 0,
+                    format_func=lambda x:LABEL+" — no new upload" if x==ROUTE else "Advanced: independently verified concrete-only ULS workbook",key=k+"_choice")
+    if choice==ROUTE:
+        st.caption(BASIS)
+    else:
+        if not project.get("joint_uls_source") or st.checkbox("Replace saved dedicated ULS workbook",key=k+"_edit_source"):
+            f=st.file_uploader("Dedicated concrete-only ULS workbook",type=["xlsx","xls"],key=k+"_file")
+            if st.button("Import dedicated ULS source",disabled=f is None,key=k+"_import"):
+                try:
+                    a=read_csibridge_force_workbook(f.getvalue(),filename=f.name,stage="uls")
+                    if a.get("bridge_objects")!=[project["project"]["bridge_object"]]:raise ValueError("Bridge object mismatch.")
+                    project["joint_uls_source"]=a;st.success("Dedicated source imported.")
+                except (ValueError,TypeError,KeyError) as e:st.error(str(e))
     try:
-        validate_concrete_uls_role(project,"dedicated");ex=source_extrema(project,"dedicated")
-    except (ValueError,KeyError,TypeError) as e:
+        validate_concrete_uls_role(project,choice);ex=source_extrema(project,choice);payload=source(project,choice)
+    except (ValueError,KeyError,TypeError,ArithmeticError) as e:
         st.info(str(e));return
-    st.caption(f"{ex['filename']} · {ex['cases']} cases · {ex['cuts']} cuts · SHA {ex['sha256'][:12]}. CSI: Entire Bridge Section, Include Tendon Forces OFF, correct load-factor treatment of primary effective PT.")
-    pair=audit_uls_pair(project)
-    if pair["status"].startswith("PAIR COVERAGE MATCH"):st.info(pair["note"])
-    else:st.warning(pair["status"]+" — "+pair["note"])
-    if pair["cases"]:
-        with st.expander("Paired ULS coverage by output case"):
-            st.dataframe(pd.DataFrame(pair["cases"]),hide_index=True,use_container_width=True)
-    k+="_"+context(project)[:14]
+    st.caption(f"{ex['filename']} · {ex['cases']} cases · {ex['cuts']} cuts · original SHA {ex['sha256'][:12]}.")
+    if choice==ROUTE:
+        v=[r["V2"] for r in ex["primary_actions"]]
+        a,b,d=st.columns(3)
+        a.metric("Source", "Section 5 ULS")
+        b.metric("Primary Vp min",f"{min(v):,.1f} kN")
+        d.metric("Primary Vp max",f"{max(v):,.1f} kN")
+    else:
+        st.caption("Confirm independently that dedicated actions already include primary PT exactly once.")
+    k+="_"+choice+"_"+context(project)[:14]
     st.write("Current review: **"+status+"**")
     st.caption("Geometry values below are reviewed bounds, not inferred from unrelated DXF. d = 0.8 h intentionally; real section h and code material input linked.")
     from core.workflow_inputs import member_geometry_proposal
     from core.design_autofill import common_proposal
     try:
-        proposal=common_proposal(project,[project["joint_uls_source"]])
+        proposal=common_proposal(project,[payload])
         geom=member_geometry_proposal(project)
     except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
         st.info("Adopt matching Section 2 geometry: "+str(exc));return
     st.caption(geom["note"])
     with st.form(k+"_form"):
-        c={}
+        c={"source":choice}
         c["run_reference"]=st.text_input("Analysis / factored case and PT load-factor reference",old.get("run_reference",proposal["run"]["reference"]))
         c["geometry_reference"]=st.text_area("Uniform symmetric B-region and effective geometry reference",old.get("geometry_reference",proposal["geometry_reference"]+" "+geom["note"]))
         c["resistance_reference"]=st.text_input("Approved member resistance factor / design basis (not joint)",old.get("resistance_reference","AASHTO 2020 alternative segmental member screen; verify project-approved resistance factor."))
         c["fpc_reference"]=st.text_input("Minimum unfactored prestress-only compression basis",old.get("fpc_reference","No beneficial compression enhancement (fpc=0); verify nonnegative actual prestress-only compression throughout scope."))
-        stations=sorted({float(r["Distance"]) for r in project["joint_uls_source"]["records"]})
+        stations=sorted({float(r["Distance"]) for r in payload["records"]})
         a,b=st.columns(2)
         c["start_m"]=a.selectbox("B-region start cut station (m)",stations,index=stations.index(old["start_m"]) if old.get("start_m") in stations else 0,format_func=lambda x:f"{x:.6f}")
         c["end_m"]=b.selectbox("B-region end cut station (m)",stations,index=stations.index(old["end_m"]) if old.get("end_m") in stations else len(stations)-1,format_func=lambda x:f"{x:.6f}")
@@ -139,7 +157,7 @@ def render_member_review(project,sub,epoch):
         c["phi"]=a.number_input("Approved member φ (≤ 0.85)",min_value=0.,max_value=.85,value=float(old.get("phi",.85)),format="%.3f")
         c["fpc_min_mpa"]=b.number_input("Minimum verified fpc (MPa; zero = no enhancement)",min_value=0.,value=float(old.get("fpc_min_mpa",0)),format="%.3f")
         c["normal_weight"]=st.checkbox("Normal-weight concrete, fc ≤ 10 ksi, fy ≤ 60 ksi",value=False)
-        c["confirmed"]=st.checkbox("I verified the separate concrete-only force source, V2 vertical, all cases, primary effective PT at factor 1 exactly once without unqualified beneficial Vp, valid B-region bounds at and between cuts, symmetric direct shear split, single-cell plane-section assumption and fpc ≥ entered value. Exclude special joints, anchorage/deviators and D-regions.",value=False)
+        c["confirmed"]=st.checkbox((CONFIRM if choice==ROUTE else "I verified dedicated concrete-only ULS, V2 vertical, primary effective PT at factor 1 exactly once and all governing cases.")+" Valid B-region bounds at and between cuts, symmetric shear split, plane sections, fpc ≥ entered value; exclude special joints, anchorages, deviators and D-regions.",value=False)
         st.markdown("#### Optional actual reinforcement comparison")
         c["compare_reinforcement"]=st.checkbox("Compare independently reviewed available reinforcement (not DXF symbol counts)",value=old.get("compare_reinforcement",False))
         a,b,d=st.columns(3)

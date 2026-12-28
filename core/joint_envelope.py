@@ -25,6 +25,9 @@ def digest(v):
 def source(project, choice):
     if choice == "dedicated":
         return project.get("joint_uls_source",{})
+    if choice == "shared_secondary":
+        from core.shared_uls import derive
+        return derive(project)
     if choice == "existing":
         return project.get("fea_results",{}).get("stage_imports",{}).get("uls",{})
     return {}
@@ -70,7 +73,8 @@ def source_extrema(project, choice):
                 "side":r["LocType"],"row":int(r["SourceRow"])}
     return {"components":out,"filename":src["filename"],"sha256":src["sha256"],
             "extent_m":[min(float(r["Distance"]) for r in rec),max(float(r["Distance"]) for r in rec)],
-            "rows":len(rec),"cases":len(by_case),"cuts":len({r["SectCutNum"] for r in rec})}
+            "rows":len(rec),"cases":len(by_case),"cuts":len({r["SectCutNum"] for r in rec}),
+            **({"route":choice,"derived_fingerprint":src["derived_fingerprint"],"force_basis":src["force_basis"],"primary_actions":src["primary_actions"]} if choice=="shared_secondary" else {})}
 
 def number(c,k,low,high=None,strict=False):
     x=float(c[k])
@@ -131,6 +135,8 @@ def calculate(project,c):
     if route not in ("none","elastic_uls","external_verified"):
         raise ValueError("Select a recognized joint contact route.")
     if route=="elastic_uls":
+        if c["source"]=="shared_secondary" and c.get("contact_m3_sign")!=-1:
+            raise ValueError("Shared ULS primary moment assumes positive M3 compresses top; reconcile signs or use the dedicated route.")
         contact=contact_screen(project,source(project,c["source"]),"uls",c)
     if c.get("review_transfer_contact") is True:
         transfer=contact_screen(project,project.get("fea_results",{}).get("stage_imports",{}).get("transfer",{}),"transfer",c)
