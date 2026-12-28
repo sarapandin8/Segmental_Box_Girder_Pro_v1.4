@@ -110,6 +110,10 @@ def load_project_json_bytes(raw: bytes, filename: str = "") -> Dict[str, Any]:
             loaded_meta["migration_path"] = [PROJECT_SCHEMA_VERSION]
             loaded_meta["migration_target_schema_version"] = PROJECT_SCHEMA_VERSION
             loaded_meta["migration_complete"] = True
+        # Reconcile derived schedule caches from the adopted source on load.
+        # Never assume an unconfirmed actual sequence or supplier area.
+        from core.workflow_inputs import synchronize_adopted_schedule
+        synchronize_adopted_schedule(loaded)
         return loaded
     except Exception as exc:  # noqa: BLE001 - convert migration errors to a user-facing load error.
         raise ProjectJsonLoadError(f"Project JSON schema migration failed: {exc}") from exc

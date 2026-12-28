@@ -114,4 +114,135 @@ def save_adopted_schedule(project, schedule, *, nominal_area_mm2=None):
     if nominal_area_mm2 is not None:
         project["materials"]["strand_area_mm2"] = proposed["materials"]["strand_area_mm2"]
     tl["actual_strand_schedule"] = canonical
+    tl.pop("actual_schedule_sync_trace", None)
     return canonical
+
+
+def _same_stressing_source(previous, current):
+    """Re-use an actual sequence across explicit re-adoption only for the same
+    physical tendon identities, span, profiles, end and material/load metadata.
+
+    Area, force and derived strand labels may change. A different source span,
+    end, route, member set or uncertain previous fingerprint needs actual review.
+    """
+    try:
+        if not previous.get("valid") or not current.get("valid"):
+            return False
+        for k in ("active_bridge_object", "span_m", "imported_bridge_objects"):
+            if previous.get(k) != current.get(k):
+                return False
+        allowed = {"area_m2", "area_mm2", "strand_count_140mm2", "strand_count",
+                   "strand_label", "force_imported_kN", "force_kN", "jacking_stress_mpa"}
+        def signature(model):
+            ts = model["tendons"]
+            result = {t["tendon"]: {k:v for k,v in t.items() if k not in allowed} for t in ts}
+            if len(result) != len(ts) or not result:
+                raise ValueError("Ambiguous tendon identities.")
+            # Require actual profiles and stressing end, not merely matching names.
+            if any(not t.get("vertical_profile") or not t.get("horizontal_profile") or not t.get("jack_from") for t in ts):
+                raise ValueError("Incomplete stressing source.")
+            return result
+        return signature(previous) == signature(current)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def synchronize_adopted_schedule(project, *, previous_model=None):
+    """Restore derived strand counts from immutable adopted CSI data.
+
+    Preserve only a genuinely confirmed, complete, exact stage map and explicit
+    per-strand size basis. The saved row count and saved CSI Aps/Pj are derived
+    caches; use the current adopted area and force instead. A linked Materials
+    schedule must still match 1.2; an explicitly confirmed manual/mixed model
+    retains its per-row supplier sizes even if the general default differs.
+
+    Same-fingerprint recovery supports old project JSON whose schedule counts
+    were left at 24 strands after adopting 22. Cross-fingerprint reuse is
+    allowed only at a controlled re-adoption with the prior snapshot and an
+    unchanged physical stressing source. Never create or guess actual stages,
+    infer supplier size from parser labels, or modify Materials/imported data.
+    Return a compact trace only when an atomic, fully validated repair commits.
+    """
+    from core.tendon_adoption import adopted_tendon_area_basis, tendon_model_fingerprint
+    try:
+        tl = project.get("tendon_layout") or {}
+        model = tl.get("adopted_model") or {}
+        working = tl.get("model") or {}
+        saved = tl.get("actual_strand_schedule") or {}
+        if saved.get("confirmed") is not True or not adopted_tendon_area_basis(project)["ready"]:
+            return None
+        fp = tendon_model_fingerprint(model)
+        if (not fp or model.get("model_fingerprint") != fp or not working.get("valid")
+                or tendon_model_fingerprint(working) != fp):
+            return None
+        if saved.get("source_fingerprint") != fp:
+            # Names alone are not proof that a previous stressing schedule
+            # belongs to the current span. Only explicit, compatible re-adoption.
+            if (not previous_model or not _same_stressing_source(previous_model, model)
+                    or saved.get("source_fingerprint") != previous_model.get("model_fingerprint")
+                    or tendon_model_fingerprint(previous_model) != saved.get("source_fingerprint")
+                    or validate_schedule(previous_model, saved, project)[1]):
+                return None
+        ts = model["tendons"]
+        old_rows = saved.get("rows")
+        if not isinstance(old_rows, list) or len(old_rows) != len(ts) or not ts:
+            return None
+        by_name = {r["Tendon"]:r for r in old_rows}
+        names = [t["tendon"] for t in ts]
+        if len(by_name) != len(old_rows) or len(set(names)) != len(names) or set(by_name) != set(names):
+            return None
+        # Explicit linked basis must still be the current Materials source.
+        # A manual schedule is a documented supplier exception, not an inference.
+        basis = saved.get("material_basis")
+        if "material_basis" in saved:
+            expected = {"diameter_mm":float(project["materials"]["strand_diameter_mm"]),
+                        "area_mm2":float(project["materials"]["strand_area_mm2"])}
+            if basis != expected:
+                return None
+        rows, changes = [], []
+        for t in ts:
+            old = by_name[t["tendon"]]
+            n, d, a, stage = (float(old[k]) for k in ("Count", "Diameter (mm)", "Strand area (mm²)", "Sequence"))
+            if any(isinstance(old[k], bool) for k in ("Count", "Diameter (mm)", "Strand area (mm²)", "Sequence")):
+                return None
+            if not all(isfinite(x) and x>0 for x in (n,d,a,stage)) or n!=int(n) or stage!=int(stage):
+                return None
+            if "material_basis" in saved and (d!=basis["diameter_mm"] or a!=basis["area_mm2"]):
+                return None
+            area, pj = float(t["area_mm2"]), float(t["force_imported_kN"])
+            if not all(isfinite(x) and x>0 for x in (area,pj)):
+                return None
+            count = round(area/a)
+            if count<=0 or abs(count*a-area)>max(.01,1e-7*area):
+                return None
+            r = {"Tendon":t["tendon"], "Count":count, "Diameter (mm)":d,
+                 "Strand area (mm²)":a, "Sequence":int(stage),
+                 "CSI Aps (mm²)":area, "CSI Pj (kN)":pj}
+            rows.append(r)
+            if count!=int(n):
+                changes.append({"Tendon":t["tendon"],"Previous strands":int(n),"Adopted strands":count})
+        stages = sorted({r["Sequence"] for r in rows})
+        if stages != list(range(1,len(stages)+1)):
+            return None
+        candidate = {**deepcopy(saved), "source_fingerprint":fp, "rows":rows}
+        if validate_schedule(model,candidate,project)[1] or candidate == saved:
+            return None
+        # Valid schedules need no rewrite simply because an older JSON has
+        # different row order or extra non-engineering metadata.
+        if (saved.get("source_fingerprint")==fp and not changes
+                and all(by_name[r["Tendon"]].get("CSI Aps (mm²)")==r["CSI Aps (mm²)"]
+                        and by_name[r["Tendon"]].get("CSI Pj (kN)")==r["CSI Pj (kN)"] for r in rows)):
+            return None
+        trace = {"source_fingerprint":fp, "previous_source_fingerprint":saved.get("source_fingerprint"),
+                 "changed_counts":changes,"tendon_count":len(rows),"stage_count":len(stages),
+                 "total_area_mm2":sum(r["CSI Aps (mm²)"] for r in rows),
+                 "total_force_kn":sum(r["CSI Pj (kN)"] for r in rows),
+                 "size_basis":"Section 1.2 linked" if "material_basis" in saved else "Previously confirmed per-tendon supplier sizes"}
+        # The normal editor validator is still the final gate. Invalidate
+        # old results via the existing input fingerprints, not deletion.
+        save_adopted_schedule(project,candidate)
+        tl["actual_schedule_sync_trace"] = trace
+        return trace
+    except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+        # No partial mutations on failure; the existing explicit review gate remains.
+        return None

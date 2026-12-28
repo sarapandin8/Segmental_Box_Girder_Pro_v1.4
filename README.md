@@ -1,3 +1,16 @@
+# Segmental Box Girder Pro — COMMERCIAL.TENDONLINK.2
+
+## Automatic adopted tendon schedule reconciliation
+
+- On opening the existing Project JSON, or continuing a live session, the app repairs stale derived strand counts/CSI source caches only from the currently adopted and matching CSiBridge source. Example: a confirmed 24 × 140 mm² count per tendon stored in a schedule becomes 22 × 140 mm² when the adopted source is exactly 3,080 mm²/tendon. The current CSI Pj replaces cached Pj; imported Aps, Pj, profiles, FEA results and Materials remain unchanged.
+- Preserve the actual previously confirmed, complete stressing stage map, keyed by tendon identity. A valid linked schedule must still match 1.2 Materials; an explicitly confirmed manual/mixed supplier area and diameter may differ from the generic material default. No nominal area is guessed from the parser's 140 mm² labels.
+- A controlled re-adoption can retain the previously confirmed actual arrangement if the prior adopted source is available and verified to be the same object, extent, tendon identities, profiles, stressing ends and unchanged physical metadata; only strand quantity/area/jacking-force-derived properties may change. A stale fingerprint without this proof, new/missing tendon, invalid or unconfirmed arrangement, incompatible material basis, or nonintegral Aps/strand-area ratio retains the review gate in 2.4.
+- The repair records a source trace and does not run a solver; prior result/CSI handoff fingerprints become stale. Go directly to 4.1 and calculate once if all other prerequisites are met. A current valid unchanged schedule is not rewritten. No duplicate Tendon data editor, repeated confirmation or change to calculation formulas.
+- Full automated regression: 669 passed; 22 focused tests passed. QA-only calculation using supplied historical BG40 geometry with modified 16 × 22-T15.2 source rows reproduces the screenshot's Aps and Pj, passes independent loss audit and reloads current. It is NOT an actual BG45 calculation or CSiBridge verification. See QA_TENDONLINK2.md.
+- Open existing project JSON in this version, retain original backup, and save the repaired project after calculation.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.TENDONLINK.1
 
 ## Adopted tendon data → Section 4 (single-source workflow)

@@ -621,6 +621,10 @@ elif not project_schema_is_current(st.session_state.project):
     st.session_state.project = ensure_project_schema(st.session_state.project)
 
 D = st.session_state.project
+# Older live sessions may not have used the new JSON loader. The repair is
+# deterministic, atomic and a no-op for valid/unchanged or unconfirmed schedules.
+from core.workflow_inputs import synchronize_adopted_schedule
+synchronize_adopted_schedule(D)
 
 
 # -----------------------------------------------------------------------------
@@ -7061,12 +7065,13 @@ def _render_tendon_adoption_cards(model: dict[str, Any]) -> None:
 
 
 def _adopt_working_tendon_model(model: dict[str, Any]) -> dict[str, Any]:
-    return adopt_tendon_model(
-        D.setdefault("tendon_layout", {}),
-        D.setdefault("prestress", {}),
-        model,
+    previous = D.setdefault("tendon_layout", {}).get("adopted_model")
+    summary = adopt_tendon_model(
+        D["tendon_layout"], D.setdefault("prestress", {}), model,
         y_t_from_top_m=float(D["section"].get("yt_from_top_m", 0.0)),
     )
+    synchronize_adopted_schedule(D, previous_model=previous)
+    return summary
 
 def _project_active_bridge_object() -> str:
     """Return the currently selected project span/BridgeObj label."""
@@ -7244,6 +7249,21 @@ def _open_adopted_tendon_data():
     st.session_state["tendon_layout_reference_inline_tab"] = "Adopted Tendon Data"
 
 
+def _render_schedule_sync_note(model: dict[str, Any]) -> None:
+    trace = D.get("tendon_layout", {}).get("actual_schedule_sync_trace") or {}
+    if trace.get("source_fingerprint") != model.get("model_fingerprint"):
+        return
+    changes = trace.get("changed_counts") or []
+    pairs = sorted({(r["Previous strands"], r["Adopted strands"]) for r in changes})
+    detail = " · ".join(f"{a} → {b} strands/tendon" for a,b in pairs)
+    note = f"Automatically synchronized from adopted CSI area and force"
+    if detail:
+        note += f" · {detail}"
+    note += f" · {trace['stage_count']} previously confirmed stressing stages retained. No additional confirmation required."
+    st.success(note)
+    st.caption(f"Strand basis: {trace['size_basis']}. Prior results with different source inputs are stale; calculate losses again if needed.")
+
+
 def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
     """Section 2.4 owns actual strand sizes and stressing sequence."""
     from core.workflow_inputs import linked_schedule, inferred_nominal_area, save_adopted_schedule
@@ -7261,6 +7281,7 @@ def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
     st.markdown("#### Adopted tendon / stressing schedule")
     st.caption("Single source for Section 4 Prestress Losses. Strand quantity comes from adopted CSI Aps and Section 1.2 nominal strand properties; no re-entry in Section 4.")
     if not problems:
+        _render_schedule_sync_note(model)
         st.success(f"Confirmed · {len(rows)} tendons · {len({r['Sequence'] for r in rows})} stages · {sum(r['CSI Aps (mm²)'] for r in rows):,.0f} mm². Reused automatically in Section 4.")
         with st.expander("Saved tendon schedule"):
             show_engineering_table(pd.DataFrame(rows))
@@ -10775,6 +10796,7 @@ def _render_adopted_loss_tendon_source(model, rows, problems):
                                                   "CSI Pj (kN)":t["force_imported_kN"]} for t in ts]))
         st.warning("Adopted tendon schedule requires review in Section 2.4: " + problems[0])
     else:
+        _render_schedule_sync_note(model)
         summary = pd.DataFrame(rows).groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons")
         labels = [f"{int(r['Tendons'])} × {int(r['Count'])}-T{float(r['Diameter (mm)']):g} ({float(r['Strand area (mm²)']):g} mm²/strand)" for r in summary.to_dict("records")]
         st.markdown("**Strand configuration:** " + " · ".join(labels))
