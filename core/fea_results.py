@@ -18,6 +18,8 @@ STAGE_LABELS = {
     "transfer": "Transfer Stage",
     "service": "Final Service SLS",
 }
+LOAD_CASE_STAGE = "load_cases"  # optional, visualization-only; not a stage package member
+LOAD_CASE_LABEL = "Load Case Diagrams"
 SOURCE_STATE_SINGLE = "SINGLE STATE"
 SOURCE_STATE_COMPONENT_ENVELOPE = "COMPONENT ENVELOPE"
 PROGRAM_CONTROL_ALLOWLIST = ("ProgramName", "Version", "CurrUnits", "BridgeCode", "ConcCode")
@@ -313,8 +315,9 @@ def read_csibridge_force_workbook(
     stage: str,
 ) -> dict[str, Any]:
     """Read, validate, and normalize a CSiBridge Bridge Object Forces workbook."""
-    if stage not in STAGE_LABELS:
+    if stage not in STAGE_LABELS and stage != LOAD_CASE_STAGE:
         raise FEAResultImportError(f"Unsupported FEA stage: {stage}.")
+    label = LOAD_CASE_LABEL if stage == LOAD_CASE_STAGE else STAGE_LABELS[stage]
     raw_bytes = _read_source_bytes(source)
     if not raw_bytes:
         raise FEAResultImportError("The selected FEA workbook is empty.")
@@ -362,8 +365,8 @@ def read_csibridge_force_workbook(
         "valid": True,
         "parser_revision": SOURCE_PARSER_REVISION,
         "stage": stage,
-        "stage_label": STAGE_LABELS[stage],
-        "filename": str(filename or f"Bridge Forces_{STAGE_LABELS[stage]}.xlsx"),
+        "stage_label": label,
+        "filename": str(filename or f"Bridge Forces_{label}.xlsx"),
         "sha256": sha256,
         "sha256_12": sha256[:12],
         "imported_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),

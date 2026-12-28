@@ -88,7 +88,7 @@ def test_bad_force_stage_withheld(change):
 def test_report_force_table_trace_and_only_ready_stage():
     p=forces();pr={"project":{"name":"SYNTHETIC","bridge_object":"S1"},"fea_results":{"stage_imports":{"uls":p}}}
     d=Document();apply_profile(d,pr["project"]);add_forces(d,pr,_table,[],"NO CURRENT LOSS")
-    assert len(d.inline_shapes)==1
+    assert len(d.inline_shapes)==4  # four standalone ULS component figures
     t=text(d);assert "U2 / Single / row" in t and "-204.00" in t and "5.0000" not in t # extrema at end
     assert "not one simultaneous load vector" in t
     assert "No source-integrity-ready" in t

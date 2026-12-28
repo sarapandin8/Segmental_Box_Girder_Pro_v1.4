@@ -11385,7 +11385,7 @@ def _render_fea_uls_summary(payload: dict[str, Any]) -> None:
         card("DOWNSTREAM", "NOT YET CONNECTED", "Review-only source visualization", "warn")
 
 
-def _render_fea_uls_component(payload: dict[str, Any], component: str) -> None:
+def _render_fea_uls_component(payload: dict[str, Any], component: str, raw_data: dict, selected_case=None) -> None:
     meta = FORCE_COMPONENT_META[component]
     governing = governing_component_envelope(payload, component)
     status = stage_source_status(payload, str(D.get("project", {}).get("bridge_object", "")))
@@ -11415,12 +11415,9 @@ def _render_fea_uls_component(payload: dict[str, Any], component: str) -> None:
         )
 
     st.caption(_fea_dominant_source_text(payload, component))
-    fig = uls_component_envelope_figure(
-        payload,
-        component,
-        bridge_object=str(D.get("project", {}).get("bridge_object", "")),
-    )
+    from visualization.force_diagrams import uls_envelope_figure
     from visualization.report_span_figures import show as show_report_span
+    fig = uls_envelope_figure(raw_data,component,selected_case)
     show_report_span(fig,"r10_uls_"+component)
     st.caption(
         f"{meta['upper']} and {meta['lower']} are source-traced scalar envelopes at each SectCutNum. "
@@ -11475,6 +11472,24 @@ def _render_fea_uls_force_review() -> None:
         st.info("Upload a conforming ULS source on 5.1 Import / Data Hub before reviewing force charts.")
         return
 
+    from core.report_forces import force_stage_data, case_force_data, force_view_payload
+    from core.load_case_diagrams import selected_uls_case
+    from visualization.force_diagrams import uls_envelope_figure
+    from visualization.report_span_figures import show as show_report_span
+    try:
+        raw_data=force_stage_data(payload,"uls",active_span)
+    except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as exc:
+        st.error(f"ULS chart source withheld: {exc}")
+        return
+    choices=[None,*raw_data["case_names"]]
+    previous=selected_uls_case(D,raw_data)
+    selected_case=st.selectbox("ULS envelope source",choices,index=choices.index(previous),
+        format_func=lambda c: "All imported ULS cases (overall envelope)" if c is None else c,
+        key=f"force_uls_case_{_project_widget_epoch()}_{payload.get('sha256_12','')}")
+    prefs=_force_diagram_preferences()
+    prefs["uls_case"]=selected_case
+    st.caption("Word always includes the overall ULS envelope. Selecting one OutputCase adds its four source-traced diagrams to Word; design checks still use the original reviewed ULS source.")
+    payload=force_view_payload(payload,case_force_data(raw_data,selected_case))
     summary = payload.get("summary", {})
     st.markdown(
         f'<div class="note-box"><b>ULS force review:</b> {escape(str(payload.get("filename") or "-"))} · '
@@ -11504,8 +11519,12 @@ def _render_fea_uls_force_review() -> None:
     st.markdown(_fea_axis_convention_html(), unsafe_allow_html=True)
     if selected == "summary":
         _render_fea_uls_summary(payload)
+        st.markdown("### ULS force diagrams")
+        for component in FORCE_COMPONENTS:
+            show_report_span(uls_envelope_figure(raw_data,component,selected_case),f"r10_uls_summary_{component}")
+        st.caption("Native signed scalar bounds at actual section cuts; no concurrent force pair inferred. Select a component above for its detailed cut and source table.")
     else:
-        _render_fea_uls_component(payload, selected)
+        _render_fea_uls_component(payload, selected, raw_data, selected_case)
 
 
 def _render_fea_stage_header(stage: str, payload: dict[str, Any]) -> bool:
@@ -12109,6 +12128,70 @@ def _render_fea_import_hub() -> None:
     _render_fea_handoff_status(interactive=True)
     if package["ready"]:
         render_fea_additional_source_audit(imports)
+    _render_load_case_source(widget_suffix="hub")
+
+
+def _force_diagram_preferences():
+    fea=D.setdefault("fea_results",{})
+    prefs=fea.get("force_diagram_preferences")
+    if not isinstance(prefs,dict):prefs={};fea["force_diagram_preferences"]=prefs
+    return prefs
+
+
+def _render_load_case_source(*,widget_suffix):
+    from core.load_case_diagrams import (load_case_source,import_load_case_source,
+                                         validated_load_case_data)
+    st.markdown("#### Optional · Load case force diagrams")
+    st.caption("Export one additional CSiBridge Bridge Object Forces Excel workbook containing the actual individual load cases / combinations: e.g. DEAD, SDL, LL+IM, PS_Primary, LF, HF, TU, WS and an actual Net Static combination (if defined). Select the active BridgeObj only, all section cuts, kN/m; retain both Max and Min for envelope cases. No independent basic load is reconstructed from ULS/SLS combinations.")
+    up=st.file_uploader("Load case forces workbook (.xlsx)",type=["xlsx"],
+                       key=f"fea_load_case_upload_{widget_suffix}_{_project_widget_epoch()}")
+    source=load_case_source(D)
+    if up is not None:
+        raw=up.getvalue()
+        digest=hashlib.sha256(raw).hexdigest()
+        if not isinstance(source,dict) or source.get("sha256")!=digest:
+            try:
+                source=import_load_case_source(D,raw,up.name)
+                st.success("Load-case source accepted. The three design-stage workbooks are unchanged.")
+            except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as exc:
+                st.error(f"Load-case workbook rejected: {exc}. Previous valid source, if present, retained.")
+    if not source:
+        st.info("No individual load-case source imported. The existing ULS and SLS results remain available.")
+        return None
+    try:
+        data=validated_load_case_data(D)
+    except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as exc:
+        st.warning(f"Load case diagrams withheld: {exc}")
+        return None
+    st.caption(f"Active source: {source.get('filename','—')} · SHA-256 {source.get('sha256_12','—')} · {data['cases']} output cases · {len(data['keys'])} actual cuts")
+    return data
+
+
+def _render_load_case_diagrams():
+    from core.load_case_diagrams import selected_basic_cases,load_case_source
+    from visualization.force_diagrams import load_case_figure,ordered_cases,case_batches
+    from visualization.report_span_figures import show as show_report_span
+    data=_render_load_case_source(widget_suffix="review")
+    if data is None:return
+    names=ordered_cases(data["case_names"])
+    source=load_case_source(D)
+    selected=st.multiselect("Load cases to plot and include in Word",names,
+        default=selected_basic_cases(D,data),
+        key=f"fea_load_cases_selected_{_project_widget_epoch()}_{source.get('sha256_12','')}")
+    _force_diagram_preferences()["load_cases"]=list(selected)
+    if not selected:
+        st.info("Select at least one imported case to plot/export.")
+        return
+    st.caption("Each color represents an actual OutputCase. For multi-valued results, solid = Max and dashed = Min; single-state curves retain the reference line style. Legend toggles the whole case. Word exports all selected cases in readable groups; no load factors or net combination are inferred.")
+    for i,names in enumerate(case_batches(selected),1):
+        if len(case_batches(selected))>1:
+            st.markdown(f"#### Load case group {i}")
+        for component in ("P","V2","M3","T"):
+            fig=load_case_figure(data,component,names)
+            show_report_span(fig,f"r10_loadcase_{i}_{component}")
+    if _trace_toggle("Load case source rows / QA",default=False):
+        st.dataframe(pd.DataFrame([r for n in selected for r in data["case_records"][n]]),
+                     width="stretch",hide_index=True,height=500)
 
 
 def render_fea_additional_source_audit(imports: dict[str, Any]) -> None:
@@ -12441,6 +12524,8 @@ def page_fea_results(sub: str) -> None:
         _render_transfer_stage()
     elif sub in {"5.3 SLS Envelope", "5.4 Final Service SLS"}:
         _render_final_service_sls()
+    elif sub == "5.6 Load Case Diagrams":
+        _render_load_case_diagrams()
     else:
         _render_fea_source_qa()
 

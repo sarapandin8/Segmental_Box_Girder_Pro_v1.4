@@ -1,3 +1,16 @@
+# Segmental Box Girder Pro — COMMERCIAL.BG40.LOADFIGURES.2
+
+## BG40 R10 — force diagrams by load case and ULS
+
+- **5.1 Import / Data Hub or 5.6 Load Case Diagrams:** optionally upload one separate CSiBridge Excel `Bridge Object Forces` workbook with individual actual OutputCases (e.g. DEAD, SDL, LL+IM, PS_Primary, LF, HF, TU, WS; Net Static only if it actually exists in the source). Use kN/m, one active BridgeObj, all section cuts, and preserve both Before/After and Max/Min where applicable. No repeated confirmation; an invalid replacement retains the prior source. The required ULS/Transfer/Final SLS files are unchanged.
+- **5.6:** select actual cases to plot and export. P, V2, M3 and T overlay diagrams use consistent reference colors and exact case labels. A multi-valued case appears as Max solid and Min dashed, not one assumed state. Up to nine normal-length case labels per group; larger selections split into additional readable groups. Selection and source round-trip in project JSON. No factors, combination reconstruction, extrapolation or sign flips.
+- **5.2:** the Summary shows four separate full-width ULS diagrams. All imported ULS cases is the default; choose any actual OutputCase for a narrower source view. It shows blue Min/Max bounds, cyan fill, zero reference, actual station range and signed extrema. The component subpages retain their source tables and follow the selected case. Only display data changes; design source and checks remain independent.
+- **Word:** Chapter 5 exports all selected load-case overlays and four standalone overall ULS diagrams; if an individual ULS OutputCase is chosen, its four diagrams are additional, never replacing the overall envelope. Other stages retain compact charts. Each chart has a caption, source labels, units and trace; actual raw rows drive both app and Word. Reports may be longer than before. No new dependencies.
+- The historical JSON has ULS/Transfer/SLS but no separate basic-load source. Import this optional workbook to obtain those lines. A true additive Net Static combination should be exported from CSiBridge if required; do not derive it from independent envelopes. AASHTO LRFD 2020, previous calculations, current-result integrity gates and original stage source fingerprint are unchanged.
+- QA: 651 automated tests passed, followed by 51 focused final presentation tests and rendered Word visual checks. See QA_BG40_LOADFIGURES2.md. No real Windows/CSiBridge installation or reanalysis tested.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.BG40.FIGURES.1
 
 ## Analysis and design graphs — BG40 R10 figure standard

@@ -66,6 +66,7 @@ WORKSPACES = [
             "5.3 Transfer Stage",
             "5.4 Final Service SLS",
             "5.5 QA / Source Trace",
+            "5.6 Load Case Diagrams",
         ],
     },
     {
