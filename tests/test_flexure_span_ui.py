@@ -55,10 +55,10 @@ def test_both_faces_signed_full_span_and_exact_values(reviewed):
         for k,y in zip(v["keys"],dc.y):
             rr=v["by"].get((face,k))
             assert y==(rr["D/C"] if rr else None)
-    assert trace(f,"Mr bound · Top").line.dash=="solid"
+    assert trace(f,"Positive resistance").line.dash=="solid"
     assert f.layout.yaxis.autorange=="reversed"
     assert ratio.layout.yaxis.autorange!="reversed"
-    assert trace(f,"Mr bound · Top").line.color==RESISTANCE
+    assert trace(f,"Positive resistance").line.color==RESISTANCE
     assert list(trace(ratio,"Limit = 1.0").y)==[1.,1.]
     assert r==old
 
@@ -86,7 +86,9 @@ def test_no_direction_and_excluded_review_extent():
     v=span_view(q,"CASE_uls","Bottom")
     assert not v["rows"] and v["max_dc"] is None
     f=moment_chart(v);d=utilization_chart(v)
-    assert [t.name for t in f.data]==["No demand · N/A"] and not d.data
+    assert "No demand · N/A" in [t.name for t in f.data] and not d.data
+    assert len(cut_table(v))==len(v["keys"])
+    assert len(v["capacity_by"])>=2
     assert "No evaluated D/C" in d.layout.annotations[0].text
     q["config"].update(start_m=1.,end_m=9.)
     z=moment_chart(span_view(q,"CASE_uls","Top"))

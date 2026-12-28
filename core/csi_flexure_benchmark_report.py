@@ -40,6 +40,6 @@ def build_report(result, sensitivity=None, invert=True):
             if probe and probe["fps_match"] and probe["mr_match"]:
                 d.add_paragraph(f"Reverse-check at this cut: fpu(1 − k c/dp) = {probe['fps_mpa']:.3f} MPa; φ Aps fps (dp − a/2) = {probe['Mr']:,.2f} kN·m, matching the exported positive result. This is the bonded-form equation; it is not evidence that the physical external tendon can be treated as bonded. Verify actual CSI design parameters.")
     if sensitivity and a:
-        d.add_paragraph(f"Conditional sensitivity at governing app cut: φ=0.90, no wall multiplier; recalculated Mr={sensitivity['Mr']:,.2f} kN·m; D/C={sensitivity['dc']:.4f}. Not an adopted result. Tension-control and factor applicability require verification under AASHTO 2020 5.5.4.2 / 5.6.2.1.")
+        d.add_paragraph(f"Conditional sensitivity at governing app cut: φ=0.90, no wall multiplier; recalculated Mr={sensitivity['Mr']:,.2f} kN·m; D/C={sensitivity['dc']:.4f}. Not a verified design result. Tension-control and factor applicability require verification under AASHTO 2020 5.5.4.2 / 5.6.2.1.")
     d.add_paragraph("Reconcile material, tendon bonding and primary/secondary prestress force definitions before validation. Never substitute CSI capacities for independent app design.")
     b=BytesIO();d.save(b);return b.getvalue()

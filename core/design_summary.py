@@ -56,7 +56,7 @@ def summarize_checks(reviews, *, selected=None):
             z=record
             valid=[r for r in z["rows"] if r["D/C"] is not None]
             missing=len(z["rows"])-len(valid)
-            coverage=f"{z['included_cuts']}/{z['total_cuts']} cuts; {len(z['summaries'])} cases; {len(z['excluded_cases'])} excluded cases; {missing} unresolved projections. Biaxial/minimum resistance/detailing not verified."
+            coverage=f"{z['included_cuts']}/{z['total_cuts']} cuts; {len(z['summaries'])} cases; {len(z['excluded_cases'])} excluded cases; {missing} unresolved projections. Conditional φ=0.90 trial; strain classification, biaxial/minimum resistance/detailing not verified."
             if valid:
                 g=max(valid,key=lambda r:r["D/C"])
                 rows.append(_dc(ch,label,g["D/C"],_locator(g["Case"],g["Station (m)"],g["Cut"],g["Side"])+f" / {g['Compression face']} compression",coverage))

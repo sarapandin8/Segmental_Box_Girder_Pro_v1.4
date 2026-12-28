@@ -157,11 +157,11 @@ def bonded_formula_probe(c):
                 fps_match=abs(fps-c["EqFpsForPos"])<=1.0,
                 mr_match=abs(mr-c["ResistPos"])<=max(.1,abs(c["ResistPos"])*1e-5))
 
-def sensitivity_at_row(review, row):
+def sensitivity_at_row(review, row, phi=.90):
     """Conditional diagnostic only, not a proposed/checking resistance factor."""
     from core.uls_flexure_review import CompressionBlock, solve, bound_capacity
     p=review["section_outline"]; b=CompressionBlock(p["outer"][0],p["hole"],row["Compression face"]=="Top")
-    phi=.90
+    if phi not in (.75,.90):raise ValueError("Unsupported trial factor.")
     args=(b,row["Aps projected (mm²)"],row["dp (mm)"],review["le_mm"],review["fpe"],review["fpy"],review["fc"])
     lo=solve(*args,row["Pu min (kN)"],phi);hi=solve(*args,row["Pu max (kN)"],phi)
     if lo is None or hi is None:return None

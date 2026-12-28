@@ -11,14 +11,16 @@ from core.fea_results import stage_integrity_gates, station_identity, SOURCE_STA
 from core.prestress_handoff import current_loss_result
 from core.flexure_numeric_audit import ClippedSection, new_summary, audit_endpoint, audit_bound
 
-POLICY="ULS-PT-PM3-AUDIT-2"
+POLICY="ULS-PT-PM3-AUDIT-3"
+LEGACY_POLICY="ULS-PT-PM3-AUDIT-2"
 KSI=6.894757293168
 K_UNBONDED=900*KSI
-PHI=.75  # restricted screening choice; not a general code-prescribed flexure factor
+PHI=.90  # conditional tension-controlled external/unbonded girder trial, NOT verified strain classification
 LIMITATIONS=[
     "Projected uniaxial PT-only resistance, not a biaxial P-M2-M3 interaction check. No bonded reinforcement credit; segment joints, local anchorage, ultimate profile/deviator behavior, effective width and stability require separate verification.",
     "AASHTO 2020 5.6.3.1.2 with simplified representative projected tendon area/depth and maximum anchor-to-anchor length for a confirmed simple span. This is an engineering idealization, not a general staged or nonlinear external-tendon analysis.",
-    "Screening resistance factor 0.75 and an additional approximate wall reduction; applicability of compression block, confinement and resistance factors must be verified. Not universal conservatism.",
+    "Conditional tension-controlled unbonded flexure factor 0.90 (5.5.4.2); 5.6.2.1 net tensile strain classification is not demonstrated by this representative external tendon model. No automatic hollow-column phi_w multiplier (5.6.4.7); flange/web/local stability still requires verification.",
+    "Both directional PT-only resistance bounds evaluated at every cut independently of demand. Zero credited resistance means the PT-only tensile branch cannot establish a positive bound; it is not a prediction of physical zero strength. No D/C is assigned for positive demand without positive resistance.",
     "Independent component envelopes are not coincident states. A capacity lower bound applies only within this representative uniaxial model. An exceedance or unsolved state requires further analysis.",
     "Independent clipping audit checks numerical agreement within the same representative model only; it is not independent code, material, tendon geometry or FEA validation.",
     "1.33 Mu is only a strict moment-resistance screen based on 5.6.3.3; the cracking-moment alternative and applicability at segment joints remain unchecked.",
@@ -195,6 +197,27 @@ def bound_capacity(lo,hi,d0,dp,phi):
     return phi*(min(lo["T"]*(dp-d0),hi["T"]*(dp-d0))+
                 min(C*(d0-z) for C in (lo["C"],hi["C"]) for z in (lo["zc"],hi["zc"])))/1000
 
+def capacity_credit(block, area, dp, le, fpe, fpy, fc, pu_lo, pu_hi, phi, lo, hi, bound):
+    """A displayable conservative credit, not a full-section strength claim.
+
+    No tension-side root (c >= dp) is distinguished from other unsupported
+    axial states. In either case D/C remains unresolved for demanded faces.
+    A zero credit marks the absence of a demonstrated positive bound, not
+    an assertion that actual section strength is zero.
+    """
+    if lo is not None and hi is not None:
+        return (bound,"POSITIVE PT-ONLY BOUND") if bound>0 else (0.,"ZERO CREDIT — nonpositive PT-only bound")
+    if not 0<dp<=block.depth:return None,"UNRESOLVED — invalid tensile depth"
+    alpha,beta=stress_block(fc)
+    ac,_=block.integrate(beta*dp)
+    for pu,sol in ((pu_lo,lo),(pu_hi,hi)):
+        if sol is not None:continue
+        r0=-area*min(fpy,fpe+K_UNBONDED*dp/le)/1000-pu/phi
+        rd=alpha*fc*ac/1000-area*fpe/1000-pu/phi
+        if r0>=0 or rd>0:return None,"UNRESOLVED — no valid axial equilibrium"
+    return 0.,"ZERO CREDIT — no root in tensile branch c < dp"
+
+
 def _components(rows):
     steps={r["StepType"]:r for r in rows}
     if len(steps)==len(rows)==1 and set(steps)=={""} and rows[0]["SourceState"]==SOURCE_STATE_SINGLE:
@@ -223,7 +246,11 @@ def evaluate(project,cfg):
     if sign not in (-1,1):raise ValueError("Confirm CSI M3 sign.")
     m=project["materials"];fc=_finite(m["fc_mpa"],"fc");fpy=_finite(m["fpy_mpa"],"fpy");fpu=_finite(m["fpu_mpa"],"fpu")
     if not 0<fpy<=fpu:raise ValueError("Invalid prestressing steel fpy/fpu.")
-    alpha,beta=stress_block(fc);wall=wall_reduction(cfg.get("wall_slenderness"));phi=PHI*wall
+    alpha,beta=stress_block(fc)
+    # Retain the existing restricted geometric scope gate, not a resistance
+    # multiplier. The hollow-column factor is not a general girder factor.
+    wall_reduction(cfg.get("wall_slenderness"))
+    phi=PHI;wall=1.0
     mode=cfg.get("fpe_mode")
     fpe=linked_fpe(project) if mode=="linked_minimum" else _finite(cfg.get("fpe_mpa"),"reviewed fpe") if mode=="manual" else None
     if fpe is None or not 0<fpe<=fpy:raise ValueError("Current positive effective stress ≤ fpy required; no legacy fpe substitution.")
@@ -250,14 +277,13 @@ def evaluate(project,cfg):
         if a-1e-8<=x<=b+1e-8 and r["OutputCase"] in selected:groups[(r["OutputCase"],int(r["SectCutNum"]),x,r["LocType"])].append(r)
     included={(cut,x,side) for _,cut,x,side in groups}
     if len(included)<2:raise ValueError("Review at least two actual cuts.")
-    rows=[];cache={}
+    rows=[];capacity_rows=[];cache={}
     for (case,cut,x,side),rr in sorted(groups.items()):
         lo,hi,source=_components(rr)
         plo,phi_ax=-float(hi["P"]),-float(lo["P"])
         for face,s in (("Top",sign),("Bottom",-sign)):
             moment=max(s*float(lo["M3"]),s*float(hi["M3"]))
-            if moment<0:continue
-            mu=moment;block=blocks[face]
+            mu=moment if moment>=0 else None;block=blocks[face]
             key=(cut,x,side,face,plo,phi_ax)
             if key not in cache:
                 ap,dp=cut_basis(profiles,x,side,depth,face=="Top")
@@ -270,24 +296,31 @@ def evaluate(project,cfg):
                 al=audit_endpoint(refs[face],rl,audit,pu=plo,**params)
                 ah=al if plo==phi_ax else audit_endpoint(refs[face],rh,audit,pu=phi_ax,**params)
                 audit_bound(al,ah,refs[face],dp,phi,mr,audit)
-                cache[key]=(ap,dp,rl,rh,mr)
-            ap,dp,rl,rh,mr=cache[key]
-            ratio=mu/mr if mr is not None and mr>0 else None
-            status="NO POSITIVE CAPACITY IN SCOPE" if ratio is None else ("BOUND EXCEEDS — REVIEW" if source!="SINGLE STATE" else "PROJECTION EXCEEDS — REVIEW") if ratio>1 else "P–M3 PROJECTION WITHIN"
-            rows.append({"Case":case,"Cut":cut,"Station (m)":x,"Side":side,"Compression face":face,"Source mode":source,
+                credit,cap_status=capacity_credit(block,ap,dp,le,fpe,fpy,fc,plo,phi_ax,phi,rl,rh,mr)
+                cache[key]=(ap,dp,rl,rh,mr,credit,cap_status)
+            ap,dp,rl,rh,mr,credit,cap_status=cache[key]
+            ratio=mu/mr if mu is not None and mr is not None and mr>0 else None
+            status="NO DEMAND — D/C N/A" if mu is None else "NO POSITIVE CAPACITY IN SCOPE" if ratio is None else ("BOUND EXCEEDS — REVIEW" if source!="SINGLE STATE" else "PROJECTION EXCEEDS — REVIEW") if ratio>1 else "WITHIN φ=0.90 TRIAL — STRAIN REVIEW"
+            # This is a geometric section strain indicator only, never an
+            # external tendon net tensile strain or a verified phi decision.
+            eps=[.003*(dp-q["c"])/q["c"] for q in (rl,rh) if q is not None]
+            row={"Case":case,"Cut":cut,"Station (m)":x,"Side":side,"Compression face":face,"Source mode":source,
                 "Pu min (kN)":plo,"Pu max (kN)":phi_ax,"Mu (kN·m)":mu,"|M2|max (kN·m)":max(abs(lo["M2"]),abs(hi["M2"])),
-                "Mr bound (kN·m)":mr if mr is not None and mr>0 else None,"D/C":ratio,
+                "Mr bound (kN·m)":mr if mr is not None and mr>0 else None,"Mr credit (kN·m)":credit,"Resistance status":cap_status,"D/C":ratio,
+                "φ trial":phi,"Section strain proxy min":min(eps) if len(eps)==2 else None,
                 "1.33 Mu screen":"SATISFIED — SCREEN ONLY" if ratio is not None and mr>=1.33*mu else "Mcr / APPLICABILITY REVIEW",
                 "Status":status,"Aps projected (mm²)":ap,"dp (mm)":dp,"d0 (mm)":block.centroid,
                 "P min Excel row":int(hi["SourceRow"]),"P max Excel row":int(lo["SourceRow"]),"M3 Excel row":int((hi if s==1 else lo)["SourceRow"]),
-                "low":rl,"high":rh})
+                "low":rl,"high":rh}
+            capacity_rows.append(row)
+            if mu is not None:rows.append(row)
     summaries=[]
     for case in selected:
         rr=[r for r in rows if r["Case"]==case]
         if { (r["Cut"],r["Station (m)"],r["Side"]) for r in rr}!=included:raise ValueError("Incomplete selected case coverage.")
         gov=max(rr,key=lambda r:math.inf if r["D/C"] is None else r["D/C"])
         summaries.append(dict(Case=case,Cuts=len(included),**{"No solution":sum(r["D/C"] is None for r in rr),"Exceeds":sum(r["D/C"] is not None and r["D/C"]>1 for r in rr),"Max |M2| (kN·m)":max(r["|M2|max (kN·m)"] for r in rr),"Governing station (m)":gov["Station (m)"],"D/C":gov["D/C"],"Status":gov["Status"],"governing":gov}))
-    return dict(policy=POLICY,config=deepcopy(cfg),source_fingerprint=source_fingerprint(project),span_m=L,included_cuts=len(included),total_cuts=len(cuts),excluded_cases=[c for c in cases if c not in selected],rows=rows,summaries=summaries,fpe=fpe,fpy=fpy,fc=fc,alpha=alpha,beta=beta,phi=PHI,phi_w=wall,le_mm=le,area_mm2=sum(t["area"] for t in profiles),tendon_count=len(profiles),numerical_audit=audit,section_outline=poly,limitations=LIMITATIONS)
+    return dict(policy=POLICY,config=deepcopy(cfg),source_fingerprint=source_fingerprint(project),span_m=L,included_cuts=len(included),total_cuts=len(cuts),excluded_cases=[c for c in cases if c not in selected],rows=rows,capacity_rows=capacity_rows,summaries=summaries,fpe=fpe,fpy=fpy,fc=fc,alpha=alpha,beta=beta,phi=PHI,phi_w=wall,phi_basis="CONDITIONAL TENSION-CONTROLLED TRIAL — strain classification not verified",le_mm=le,area_mm2=sum(t["area"] for t in profiles),tendon_count=len(profiles),numerical_audit=audit,section_outline=poly,limitations=LIMITATIONS)
 
 def save_review(project,cfg):
     r=evaluate(project,cfg)
@@ -299,9 +332,9 @@ def confirmed_basis(project):
     rec=project.get("uls_flexure_review")
     if not rec:return None,'NOT EVALUATED'
     try:
-        if rec["policy"]!=POLICY or rec["config_fingerprint"]!=_hash(rec["config"]) or rec["source_fingerprint"]!=source_fingerprint(project):
+        if rec["policy"] not in (POLICY,LEGACY_POLICY) or rec["config_fingerprint"]!=_hash(rec["config"]) or rec["source_fingerprint"]!=source_fingerprint(project):
             return None,'STALE — RECONFIRM SOURCES'
-        return _hash(rec),"CONFIRMED BASIS"
+        return _hash({"record":rec,"current_trial_policy":POLICY}),"CONFIRMED BASIS"
     except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):return None,'STALE / INVALID — REVIEW REQUIRED'
 
 

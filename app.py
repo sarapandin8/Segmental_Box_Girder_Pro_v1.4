@@ -12643,7 +12643,7 @@ def _render_flexure_canvas(fig, *, title, number, caption, view, key):
             +_canvas_footer_card_html("Reviewed cuts",f'{view["applicable"]}/{len(view["keys"])}',"Selected direction(s)","neutral")
             +_canvas_footer_card_html("Max evaluated D/C",f'{gov["D/C"]:.3f}' if gov else "N/A",escape(location),
                 "warn" if view["unresolved"] or view["exceeds"] else "neutral")
-            +_canvas_footer_card_html("No demand in selection",str(len(view["missing"])),"N/A — no Mr or D/C","neutral")
+            +_canvas_footer_card_html("No demand in selection",str(len(view["missing"])),"D/C N/A — capacity separate","neutral")
             +_canvas_footer_card_html("Unresolved face rows",str(len(view["unresolved"])),"Review required" if view["unresolved"] else "No unresolved selected row",
                                       "warn" if view["unresolved"] else "neutral")+'</div>')
         st.markdown(footer_html,unsafe_allow_html=True)
@@ -12705,7 +12705,7 @@ def _render_csi_flexure_benchmark(r, key):
                     if probe and probe["fps_match"] and probe["mr_match"]:
                         st.info(f"CSI reverse-check at app governing cut: bonded-form fpu(1 − k c/dp) = {probe['fps_mpa']:,.2f} MPa; reconstructed Mr = {probe['Mr']:,.2f} kN·m. Both agree with the exported results. Bonding Type and loss coefficients are distinct: wobble k=0 is not unbonded design. Do not apply the bonded-form resistance to external unbonded tendons.")
             if sensitivity:
-                st.info(f"Diagnostic only at app governing cut: conditional φ=0.90, no wall multiplier → Mr={sensitivity['Mr']:,.2f} kN·m, D/C={sensitivity['dc']:.3f}. Recomputed equilibrium, not adopted design. Tension-controlled classification and code applicability still require verification.")
+                st.info(f"Independent repeat of the current conditional φ=0.90 trial at app governing cut, no wall multiplier → Mr={sensitivity['Mr']:,.2f} kN·m, D/C={sensitivity['dc']:.3f}. Recomputed equilibrium, not a verified design result. Tension-controlled classification and code applicability still require verification.")
             c1,c2,c3=st.columns(3)
             with c1:st.download_button("Export comparison CSV",pd.DataFrame(b["rows"]).to_csv(index=False).encode("utf-8-sig"),"CSI_flexure_benchmark.csv",key=key+"_csi_csv")
             with c2:st.download_button("Export chart PNG",png(fig).getvalue(),"CSI_flexure_benchmark.png",key=key+"_csi_png")
@@ -12722,7 +12722,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
     with a:card("REVIEWED fpe",f"{r['fpe']:,.2f} MPa","Current design input","neutral")
     with b:card("TOTAL Aps",f"{r['area_mm2']:,.0f} mm²","Adopted tendon area","neutral")
     with c:card("EFFECTIVE LENGTH",f"{r['le_mm']/1000:.3f} m","Representative anchor length","neutral")
-    with d:card("REVIEW φ × φw",f"{r['phi']*r['phi_w']:.3f}","Restricted review factors","warn")
+    with d:card("FLEXURE φ (TRIAL)",f"{r['phi']:.3f}","Tension-controlled trial · strain unverified","warn")
     audit=r["numerical_audit"]
     summary_frame=pd.DataFrame([{k:v for k,v in s.items() if k!="governing"} for s in r["summaries"]])
     cases=[s["Case"] for s in r["summaries"]]
@@ -12731,7 +12731,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
     if chart:
         _render_csi_flexure_benchmark(r,key)
         c1,c2=st.columns([2,2])
-        with c1:case=st.selectbox("Source strength case",cases,index=cases.index(gov_case),key=key+"_case")
+        with c1:case=st.selectbox("Source strength case",[None,*cases],index=0,format_func=lambda c:c or "All reviewed ULS cases",key=key+"_case")
         with c2:face=st.radio("Compression face",["Both","Top","Bottom"],horizontal=True,key=key+"_face",
                             format_func=lambda f:"Both (signed)" if f=="Both" else f)
         view=span_view(r,case,face,source=D["fea_results"]["stage_imports"]["uls"])
@@ -12741,7 +12741,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
         elif view["exceeds"]:
             state="EXCEEDS — REVIEW";mode="fail";note=f"{len(view['exceeds'])} reviewed face result(s) above 1.0."
         elif gov:
-            state="WITHIN PROJECTION";mode="neutral";note="Restricted P–M3 review only; not full design PASS."
+            state="WITHIN φ TRIAL";mode="warn";note="Strain classification and full code acceptance remain unverified."
         else:
             state="N/A";mode="neutral";note="No demand in this compression direction."
         a,b,c,d=st.columns(4)
@@ -12750,27 +12750,33 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
                     f"x={gov['Station (m)']:.3f} m · {gov['Compression face']} · Cut {gov['Cut']} {gov['Side']}" if gov else "No evaluated resistance ratio",mode)
         with c:card("GOV. DEMAND |Mu|",f"{mu['Mu (kN·m)']:,.1f} kN·m" if mu else "N/A",
                     f"x={mu['Station (m)']:.3f} m · {mu['Compression face']}" if mu else "No directional demand","neutral")
-        with d:card("REVIEW COVERAGE",f"{view['applicable']}/{len(view['keys'])}",f"{len(view['missing'])} N/A cut(s) · {len(view['unresolved'])} unresolved face row(s)","warn" if view["unresolved"] else "neutral")
+        with d:card("REVIEW COVERAGE",f"{view['applicable']}/{len(view['keys'])}",f"{view['zero_credit']} zero-credit cuts/faces · {view['capacity_gaps']} capacity gaps","warn" if view["unresolved"] else "neutral")
         st.caption("Both (signed): Top compression is positive (plotted downward); Bottom is negative (plotted upward). The axis is reversed for bending only; numerical results are unchanged. Individual face views use magnitudes.")
         if view["missing"]:
-            st.info(f"{len(view['missing'])} actual cut(s) have no demand in the selected compression direction. Grey open circles on the moment baseline identify N/A cuts only; no capacity or D/C was calculated for them.")
+            st.info(f"{len(view['missing'])} actual cut(s) have no demand in the selected compression direction. Grey open circles on the moment baseline identify N/A cuts only; D/C is N/A; resistance is calculated independently.")
         if view["unresolved"]:
             st.warning(f"{len(view['unresolved'])} selected face row(s) have unresolved resistance. Red crosses identify their demand; missing resistance and D/C are not zeros and are not joined.")
+        if gov:
+            from core.csi_flexure_benchmark import sensitivity_at_row
+            alternative=sensitivity_at_row(r,gov,phi=.75)
+            if alternative and alternative["dc"] is not None:
+                st.caption(f"Factor sensitivity at the governing φ=0.90 trial cut only: φ=0.75, no wall factor → Mr={alternative['Mr']:,.1f} kN·m, D/C={alternative['dc']:.3f}. This is not a complete φ=0.75 span check. Confirm the applicable strain classification before design acceptance.")
+        st.caption("Resistance is evaluated at every actual cut, independently of demand. Zero credit denotes no established positive PT-only resistance in the restricted tensile branch; unresolved states remain gaps. The hollow-column reduction is not applied to this girder trial.")
         excluded=view["start_m"]>1e-8 or view["end_m"]<view["span_m"]-1e-8
         scope_note=" Grey end areas fall outside the selected review interval." if excluded else ""
         _render_flexure_canvas(moment_chart(view),title="Flexural demand and resistance",number="6.3a",
-            caption="Blue/cyan: actual signed M3 min/max envelope in Both; directional magnitude in Top/Bottom. Orange Mr is the reviewed P–M3 lower bound only where evaluated, not general φMn. Positive moment is downward in Both. Before/After cuts and gaps are retained."+scope_note,view=view,key=key+"_chart")
+            caption="Blue/cyan: actual signed M3 min/max envelope in Both; directional magnitude in Top/Bottom. Orange: minimum PT-only resistance credit by direction across selected cases; zero-credit markers indicate an undemonstrated positive PT-only bound, NOT actual zero section strength. D/C uses case-correlated demand and resistance. φ = 0.90 is conditional; no full code PASS. Positive moment is downward in Both. Before/After cuts and gaps are retained."+scope_note,view=view,key=key+"_chart")
         _render_flexure_canvas(utilization_chart(view),title="Utilization along span",number="6.3b",
-            caption="D/C = Mu / Mr bound for evaluated faces only. The orange dashed line is the 1.0 review limit. No resistance or D/C is substituted for N/A or unresolved cuts."+scope_note,view=view,key=key+"_dc")
+            caption="D/C = Mu / Mr bound for evaluated faces only. The orange dashed line is the 1.0 review limit. No D/C is substituted for N/A or unresolved demand. Both directions are evaluated independently."+scope_note,view=view,key=key+"_dc")
         with st.expander("Selected cut results — full cut coverage",expanded=False):
-            fields=["Cut","Station (m)","Side","Compression face","Pu min (kN)","Pu max (kN)","Mu (kN·m)","Mr bound (kN·m)","D/C","Status"]
+            fields=["Cut","Station (m)","Side","Compression face","Case","Pu min (kN)","Pu max (kN)","Mu (kN·m)","Mr bound (kN·m)","D/C","Capacity case","Mr credit (kN·m)","Resistance status","Status"]
             show_engineering_table(pd.DataFrame(cut_table(view)).reindex(columns=fields).fillna("—"))
         with st.expander("All reviewed strength cases — governing results"):
             show_engineering_table(summary_frame)
-        frame=pd.DataFrame([{k:v for k,v in row.items() if k not in ("low","high")} for row in r["rows"]])
+        frame=pd.DataFrame([{k:v for k,v in row.items() if k not in ("low","high")} for row in r["capacity_rows"]])
         for end in ("low","high"):
             for field in ("c","a","fps","Ac","zc","C","T","residual","Mr"):
-                frame[f"{end} {field}"]=[(row[end] or {}).get(field) for row in r["rows"]]
+                frame[f"{end} {field}"]=[(row[end] or {}).get(field) for row in r["capacity_rows"]]
         st.download_button("Download all reviewed ULS cuts and calculation trace (CSV)",frame.to_csv(index=False).encode("utf-8-sig"),"uls_pm3_review.csv",key=key+"_csv")
         if view["rows"]:
             row=max(view["rows"],key=lambda q:float("inf") if q["D/C"] is None else q["D/C"])

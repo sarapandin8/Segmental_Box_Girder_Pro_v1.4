@@ -279,11 +279,11 @@ def png(fig):
         if t.fill=="toself":
             ax.fill(x,y,facecolor=col(t.fillcolor,CYAN),edgecolor="none",label=label,zorder=1)
         else:
-            marker={"diamond":"D","circle-open":"o","x":"x","square":"s"}.get(t.marker.symbol,"o")
+            marker={"diamond":"D","circle-open":"o","x":"x","square":"s","square-open":"s"}.get(t.marker.symbol,"o")
             linestyle={"dash":"--","dot":":","dashdot":"-."}.get(t.line.dash,"-") if "lines" in (t.mode or "") else "None"
             color=col(t.line.color or t.marker.color)
             ax.plot(x,y,color=color,linestyle=linestyle,lw=1.15,marker=marker if "markers" in (t.mode or "") else None,
-                    markersize=4 if t.mode=="markers" else 2.2,markerfacecolor="none" if t.marker.symbol=="circle-open" else color,
+                    markersize=4 if t.mode=="markers" else 2.2,markerfacecolor="none" if t.marker.symbol in ("circle-open","square-open") else color,
                     label=label,zorder=4 if t.mode=="markers" else 3,clip_on=False)
     for s in fig.layout.shapes:
         if s.type=="rect":ax.axvspan(s.x0,s.x1,color="#e6e9ed",alpha=.6,zorder=0)

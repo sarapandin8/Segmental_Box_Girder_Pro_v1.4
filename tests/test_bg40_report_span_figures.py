@@ -45,11 +45,11 @@ def test_signed_actual_source_envelope_not_directional_clipping(sign):
     assert list(trace(f,"Mu envelope max").y)==hi
     assert any(a>0 for a in lo) if sign==1 else any(b<0 for b in hi)
     for face,sg in (("Top",1),("Bottom",-1)):
-        cap=trace(f,"Mr bound · "+face)
+        cap=trace(f,"Positive resistance" if face=="Top" else "Negative resistance")
         assert cap.line.color==ORANGE
         for k,y in zip(v["keys"],cap.y):
-            q=v["by"].get((face,k))
-            assert y==(q["Mr bound (kN·m)"]*sg if q and q["Mr bound (kN·m)"] is not None else None)
+            q=v["capacity_by"].get((face,k))
+            assert y==(q["Mr credit (kN·m)"]*sg if q and q["Mr credit (kN·m)"] is not None else None)
     assert any(t.fill=="toself" for t in f.data)
     assert r==old
     check_png(f)

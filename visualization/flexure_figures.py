@@ -28,17 +28,25 @@ def _valid(value):
 def _key(r):
     return r["Station (m)"], r["Cut"], r["Side"]
 
-def span_view(review, case, face="Both", source=None):
-    """Display-only projection, using actual result rows and complete cut keys."""
+def span_view(review, case=None, face="Both", source=None):
+    """Case-correlated D/C; independent resistance in each direction at every cut."""
     if face not in ("Both", "Top", "Bottom"):
         raise ValueError("Invalid compression face.")
-    rows=[r for r in review["rows"] if r["Case"]==case]
-    if not rows:
-        raise ValueError("Selected strength case has no reviewed cuts.")
-    keys=sorted({_key(r) for r in rows}, key=cut_order)
+    cases=[s["Case"] for s in review["summaries"]] if case is None else [case]
+    rows=[r for r in review["rows"] if r["Case"] in cases]
+    if not rows:raise ValueError("Selected strength case has no reviewed cuts.")
+    caps=[r for r in review.get("capacity_rows",review["rows"]) if r["Case"] in cases]
+    keys=sorted({_key(r) for r in caps+rows},key=cut_order)
     faces=("Top","Bottom") if face=="Both" else (face,)
-    by={(r["Compression face"],_key(r)):r for r in rows}
-    selected=[by[(f,k)] for k in keys for f in faces if (f,k) in by]
+    selected=[r for r in rows if r["Compression face"] in faces]
+    all_by={(r["Case"],r["Compression face"],_key(r)):r for r in rows}
+    from collections import defaultdict
+    dg=defaultdict(list);cg=defaultdict(list)
+    for r in rows:dg[(r["Compression face"],_key(r))].append(r)
+    for r in caps:cg[(r["Compression face"],_key(r))].append(r)
+    by={k:max(rr,key=lambda r:math.inf if not _valid(r["D/C"]) else r["D/C"]) for k,rr in dg.items()}
+    demand_by={k:max(rr,key=lambda r:r["Mu (kN·m)"]) for k,rr in dg.items()}
+    capacity_by={k:min(rr,key=lambda r:float("-inf") if not _valid(r.get("Mr credit (kN·m)",r.get("Mr bound (kN·m)"))) else r.get("Mr credit (kN·m)",r["Mr bound (kN·m)"])) for k,rr in cg.items()}
     applicable={_key(r) for r in selected}
     valid=[r for r in selected if _valid(r["D/C"])]
     unresolved=[r for r in selected if not _valid(r["D/C"])]
@@ -46,50 +54,50 @@ def span_view(review, case, face="Both", source=None):
     bounds=None
     if source is not None and face=="Both":
         from core.uls_flexure_review import _components
-        groups={}
+        groups=defaultdict(list)
         for r in source["records"]:
-            if r["OutputCase"]==case:
-                groups.setdefault((float(r["Distance"]),int(r["SectCutNum"]),r["LocType"]),[]).append(r)
+            if r["OutputCase"] in cases:
+                groups[(r["OutputCase"],(float(r["Distance"]),int(r["SectCutNum"]),r["LocType"]))].append(r)
         sign=review["config"]["m3_sign"]
         lo=[];hi=[];lc=[];hc=[]
         for k in keys:
-            a,b,_=_components(groups[k])
-            if sign==-1:a,b=b,a
-            l,h=sign*float(a["M3"]),sign*float(b["M3"])
-            # Demand values must reconcile against the current directional review.
-            for f,v in (("Top",h),("Bottom",-l)):
-                q=by.get((f,k))
-                if v>=0 and (q is None or not math.isclose(q["Mu (kN·m)"],v,abs_tol=1e-8,rel_tol=1e-10)):
-                    raise ValueError("Signed M3 envelope does not reconcile with current directional review.")
-            lo.append(l);hi.append(h)
-            lc.append(f"Cut {k[1]} {k[2]} · Excel row {a['SourceRow']}")
-            hc.append(f"Cut {k[1]} {k[2]} · Excel row {b['SourceRow']}")
+            lower=[];upper=[]
+            for c in cases:
+                a,b,_=_components(groups[(c,k)])
+                if sign==-1:a,b=b,a
+                l,h=sign*float(a["M3"]),sign*float(b["M3"])
+                for f,v in (("Top",h),("Bottom",-l)):
+                    q=all_by.get((c,f,k))
+                    if v>=0 and (q is None or not math.isclose(q["Mu (kN·m)"],v,abs_tol=1e-8,rel_tol=1e-10)):
+                        raise ValueError("Signed M3 envelope does not reconcile with current directional review.")
+                lower.append((l,f"{c} · Cut {k[1]} {k[2]} · Excel row {a['SourceRow']}"))
+                upper.append((h,f"{c} · Cut {k[1]} {k[2]} · Excel row {b['SourceRow']}"))
+            l,lt=min(lower);h,ht=max(upper);lo.append(l);hi.append(h);lc.append(lt);hc.append(ht)
         bounds=(lo,hi,lc,hc)
-    return dict(case=case, face=face, faces=faces, keys=keys, by=by, rows=selected, bounds=bounds,
-                applicable=len(applicable), missing=missing, valid=valid, unresolved=unresolved,
-                exceeds=[r for r in valid if r["D/C"]>1.0],
-                max_demand=max(selected,key=lambda r:r["Mu (kN·m)"],default=None),
-                max_dc=max(valid,key=lambda r:r["D/C"],default=None),
-                span_m=float(review["span_m"]), start_m=float(review["config"]["start_m"]),
-                end_m=float(review["config"]["end_m"]))
+    return dict(case=case or "All reviewed ULS cases",cases=cases,face=face,faces=faces,keys=keys,by=by,demand_by=demand_by,capacity_by=capacity_by,
+                rows=selected,bounds=bounds,applicable=len(applicable),missing=missing,valid=valid,unresolved=unresolved,
+                zero_credit=sum(capacity_by.get((f,k),{}).get("Mr credit (kN·m)")==0 for k in keys for f in faces),
+                capacity_gaps=sum(not _valid(capacity_by.get((f,k),{}).get("Mr credit (kN·m)")) for k in keys for f in faces),
+                exceeds=[r for r in valid if r["D/C"]>1.0],max_demand=max(selected,key=lambda r:r["Mu (kN·m)"],default=None),
+                max_dc=max(valid,key=lambda r:r["D/C"],default=None),span_m=float(review["span_m"]),
+                start_m=float(review["config"]["start_m"]),end_m=float(review["config"]["end_m"]))
 
 def cut_table(view):
-    """All reviewed cuts, including explicit not-applicable face rows."""
     out=[]
     for k in view["keys"]:
         for face in view["faces"]:
-            r=view["by"].get((face,k))
-            if r is not None:
-                out.append(r.copy())
-            elif view["face"]!="Both":
-                # Missing selected direction, not a zero capacity or zero D/C.
-                out.append({"Station (m)":k[0],"Cut":k[1],"Side":k[2],
-                            "Compression face":face,"Status":"NO DEMAND IN THIS DIRECTION — N/A"})
+            tag=(face,k);r=view["by"].get(tag);c=view["capacity_by"].get(tag)
+            q=(r or c or {"Station (m)":k[0],"Cut":k[1],"Side":k[2],"Compression face":face}).copy()
+            if r is None:q.update({"Mu (kN·m)":None,"D/C":None,"Status":"NO DEMAND IN THIS DIRECTION — N/A"})
+            q.update({"Mr credit (kN·m)":c.get("Mr credit (kN·m)") if c else None,
+                      "Resistance status":c.get("Resistance status") if c else "UNRESOLVED",
+                      "Capacity case":c["Case"] if c else None})
+            out.append(q)
     return out
 
 def _extent(fig, view):
     L=view["span_m"]
-    fig.update_xaxes(range=[0,L],tickformat=".3~f",automargin=True)
+    fig.update_xaxes(range=[0,L],autorange=False,tickformat=".3~f",automargin=True)
     # Only the selected review interval is covered by the solver.
     for lo,hi in ((0.,view["start_m"]),(view["end_m"],L)):
         if hi-lo>1e-8:
@@ -101,7 +109,8 @@ def _sign(view, face):
     return -1. if view["face"]=="Both" and face=="Bottom" else 1.
 
 def _arr(view, face, field):
-    return [view["by"][(face,k)][field] if (face,k) in view["by"] else None for k in view["keys"]]
+    mapping=view["demand_by"] if field=="Mu (kN·m)" else view["by"]
+    return [mapping[(face,k)][field] if (face,k) in mapping else None for k in view["keys"]]
 
 def _cd(view, face):
     return [[k[1],k[2],face,
@@ -133,8 +142,8 @@ def _trace_marker(fig, view, r, field, name, color, symbol, *, signed=False):
     val=r[field]*(_sign(view,r["Compression face"]) if signed else 1.)
     fig.add_trace(go.Scatter(x=[r["Station (m)"]],y=[val],mode="markers",name=name,
         marker=dict(size=10,symbol=symbol,color=color,line=dict(color="white",width=1)),
-        cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"]]],
-        hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression<br>%{y:,.3f}<extra>"+name+"</extra>"))
+        cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"],r["Case"]]],
+        hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression · %{customdata[3]}<br>%{y:,.3f}<extra>"+name+"</extra>"))
     # Visible concise label, while the full exact cut trace remains in hover.
     x=r["Station (m)"]
     ax=45 if x<.14*view["span_m"] else -45 if x>.86*view["span_m"] else 0
@@ -152,7 +161,7 @@ def _trace_marker(fig, view, r, field, name, color, symbol, *, signed=False):
         ay=-25 if val>=0 else 25
         if .15*view["span_m"] <= x <= .85*view["span_m"]:
             ax=-70 if field=="Mu (kN·m)" else 70
-    txt="Gov. Mu" if field=="Mu (kN·m)" else f"D/C {r['D/C']:.3f}"
+    txt=f"Mu {r[field]:,.0f}" if field=="Mu (kN·m)" else f"D/C {r['D/C']:.3f}"
     fig.add_annotation(x=x,y=val,text=txt,showarrow=True,arrowhead=0,ax=ax,ay=ay,
                        font=dict(size=11,color=color),bgcolor="rgba(255,255,255,.88)",
                        borderpad=2,arrowcolor=color,arrowwidth=.8)
@@ -166,16 +175,26 @@ def moment_chart(view):
         envelope(fig,x,lo,hi,names=("Mu envelope min","Mu envelope max"),lo_custom=lc,hi_custom=hc)
     for face in view["faces"]:
         sg=_sign(view,face)
-        for label,field,color,dash in (("Mu","Mu (kN·m)",DEMAND,"solid"),("Mr bound","Mr bound (kN·m)",RESISTANCE,"solid")):
-            if field=="Mu (kN·m)" and view.get("bounds") is not None:continue
-            raw=_arr(view,face,field)
-            if not any(_valid(v) for v in raw):continue
-            fig.add_trace(go.Scatter(x=x,y=[sg*v if _valid(v) else None for v in raw],
-                name=_direction_label(view,label,face),mode="lines+markers",connectgaps=False,cliponaxis=False,
-                line=dict(color=color,width=2.4,dash=dash),
-                marker=dict(size=5,symbol="circle" if face=="Top" else "diamond",color=color),
-                customdata=_cd(view,face),
-                hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} compression<br>%{y:,.1f} kN·m<br>%{customdata[3]} · M3 Excel row %{customdata[4]}<extra>%{fullData.name}</extra>"))
+        if view.get("bounds") is None:
+            raw=_arr(view,face,"Mu (kN·m)")
+            if any(_valid(v) for v in raw):
+                fig.add_trace(go.Scatter(x=x,y=[sg*v if _valid(v) else None for v in raw],name=_direction_label(view,"Mu",face),
+                    mode="lines+markers",connectgaps=False,line=dict(color=DEMAND,width=2.4),marker=dict(size=5),customdata=_cd(view,face)))
+        cap=[view["capacity_by"].get((face,k),{}) for k in view["keys"]]
+        raw=[r.get("Mr credit (kN·m)",r.get("Mr bound (kN·m)")) for r in cap]
+        label="Positive resistance" if face=="Top" else "Negative resistance"
+        if any(_valid(v) for v in raw):
+            fig.add_trace(go.Scatter(x=x,y=[sg*v if _valid(v) else None for v in raw],name=label,
+                mode="lines+markers",connectgaps=False,line=dict(color=RESISTANCE,width=2.4,dash="solid"),
+                marker=dict(size=5,color=RESISTANCE,symbol="circle" if face=="Top" else "diamond"),
+                customdata=[[k[1],k[2],q.get("Case",""),q.get("Resistance status",""),q.get("φ trial","")] for k,q in zip(view["keys"],cap)],
+                hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]}<br>%{y:,.1f} kN·m<br>%{customdata[3]} · φ=%{customdata[4]}<extra>%{fullData.name}</extra>"))
+        zeros=[(k,q) for k,q,v in zip(view["keys"],cap,raw) if v==0]
+        if zeros:
+            fig.add_trace(go.Scatter(x=[k[0] for k,q in zeros],y=[0.]*len(zeros),mode="markers",name=f"Zero PT credit · {face}",
+                marker=dict(color=RESISTANCE,symbol="square-open",size=7,line=dict(width=1.5)),
+                customdata=[[k[1],k[2],q.get("Resistance status","")] for k,q in zeros],
+                hovertemplate="Cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]}<br>Not actual zero section strength<extra></extra>"))
     # A grey baseline marker is a visual N/A symbol, not a resistance value.
     # Do not use it on the D/C chart where it could be misread as D/C = 0.
     if view["missing"]:
@@ -183,7 +202,7 @@ def moment_chart(view):
         fig.add_trace(go.Scatter(x=[k[0] for k in keys],y=[0.]*len(keys),mode="markers",
             name="No demand · N/A",marker=dict(color=MISSING,symbol="circle-open",size=7,line=dict(width=1.4)),
             cliponaxis=False,customdata=[[k[1],k[2]] for k in keys],
-            hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>No demand in this direction; Mr and D/C not evaluated<extra></extra>"))
+            hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>No demand in this direction; D/C N/A; capacity reviewed separately<extra></extra>"))
     if view["max_demand"]:
         _trace_marker(fig,view,view["max_demand"],"Mu (kN·m)","Gov. demand",DEMAND,"diamond",signed=True)
     if view["max_dc"]:
@@ -196,8 +215,10 @@ def moment_chart(view):
             cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"]] for r in rr],
             hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} · no positive capacity in scope<extra></extra>"))
     ylabel="Signed moment (kN·m; positive down)" if view["face"]=="Both" else "Moment magnitude (kN·m)"
-    _layout(fig,view,"ULS flexure — demand and resistance bound",ylabel)
-    if view["face"]=="Both":apply_response_format(fig,positive_down=True)
+    _layout(fig,view,"ULS flexure — demand and PT-only resistance (φ = 0.90 trial)",ylabel)
+    if view["face"]=="Both":
+        apply_response_format(fig,positive_down=True)
+        fig.update_xaxes(range=[0,view["span_m"]],autorange=False)
     else:fig.update_yaxes(rangemode="tozero")
     fig.add_hline(y=0,line_color="#202020",line_width=1.2,layer="below")
     return fig

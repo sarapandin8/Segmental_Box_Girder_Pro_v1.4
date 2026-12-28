@@ -72,8 +72,8 @@ def render_uls_basis(project,src,L,cuts,model,old,key):
         st.caption("The model description and support labels are not proof of the actual bearings or full-span external tendon assumptions.")
         st.caption(wall_trace(p))
         st.latex(r"f_{ps}=\min\left(f_{py}, f_{pe}+6205.28\frac{d_p-c}{\ell_e}\right),\quad \ell_e=\ell_i\ (N_s=0)")
-        st.latex(r"C=\alpha_1 f'_c A_c/1000,\quad T=A_{ps,proj} f_{ps}/1000,\quad C-T=P_u/(\phi\phi_w)")
-        st.caption("Existing restricted PT-only screen; AASHTO 2020 5.6.3.1.2 and 5.6.2.2. Review screening factor 0.75 and additional wall reduction. No full flexural code acceptance.")
+        st.latex(r"C=\alpha_1 f'_c A_c/1000,\quad T=A_{ps,proj} f_{ps}/1000,\quad C-T=P_u/\phi")
+        st.caption("Existing restricted PT-only screen; AASHTO 2020 5.6.3.1.2 and 5.6.2.2. Conditional tension-controlled flexure trial φ = 0.90 (classification unverified); hollow-column reduction not applied to this girder. No full flexural code acceptance.")
         st.markdown("[CSI — Include Tendon Forces](https://docs.csiamerica.com/help-files/csibridge/Home_tab/Display_panel/Show_Bridge_Forces_Stresses.htm)")
     run_override=run_override.strip()
     run=run_override or p["run"]["reference"]

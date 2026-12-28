@@ -138,7 +138,7 @@ def _add_flexure(doc,r,state,source=None):
         ("fpe / fpy / fc",f"{r['fpe']:.2f} / {r['fpy']:.2f} / {r['fc']:.2f} MPa ({c['fpe_mode']})"),
         ("Effective length le",f"{r['le_mm']/1000:.4f} m (maximum actual 3D anchor-to-anchor length; Ns = 0)"),
         ("Stress-block coefficients",f"alpha1 = {r['alpha']:.4f}; beta1 = {r['beta']:.4f}"),
-        ("Review reduction",f"phi = {r['phi']:.3f} (screening choice); Xu/t = {c['wall_slenderness']:.3f}; phi_w = {r['phi_w']:.3f}")
+        ("Flexure trial factor",f"phi = {r['phi']:.3f}; conditional tension-controlled trial (strain classification unverified). Hollow-column factor not applied.")
     ],[2,4.6])
     if c.get("auto_basis"):
         ab=c["auto_basis"]
@@ -157,9 +157,14 @@ def _add_flexure(doc,r,state,source=None):
     row=max(r["rows"],key=lambda x:float("inf") if x["D/C"] is None else x["D/C"])
     from visualization.flexure_figures import span_view, moment_chart
     from visualization.report_span_figures import png
-    doc.add_picture(png(moment_chart(span_view(r,row["Case"],"Both",source=source))),width=Inches(CONTENT_WIDTH))
+    doc.add_picture(png(moment_chart(span_view(r,None,"Both",source=source))),width=Inches(CONTENT_WIDTH))
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
-    doc.add_paragraph(f"Figure 6.2. Governing review case {row['Case']}: signed Mu Min/Max envelope and orange Mr lower bounds at actual cut identities (top compression positive, plotted downward). Unresolved or undemanded directional capacity is not plotted as zero. No coincident envelope vector inferred.",style="Caption")
+    doc.add_paragraph(f"Figure 6.2. All reviewed strength cases: signed Mu Min/Max envelope and minimum PT-only resistance credits at actual cuts. Governing review case: {row['Case']}. Zero credit is not actual zero section strength; unresolved states remain gaps. D/C is case-correlated. Conditional phi = 0.90 trial; no code acceptance.",style="Caption")
+    if row["D/C"] is not None:
+        from core.csi_flexure_benchmark import sensitivity_at_row
+        alt=sensitivity_at_row(r,row,phi=.75)
+        if alt and alt["dc"] is not None:
+            doc.add_paragraph(f"Factor sensitivity at the governing phi=0.90 trial cut only: phi=0.75 without a wall multiplier gives Mr={alt['Mr']:,.1f} kN·m, D/C={alt['dc']:.3f}. Not a complete phi=0.75 span check. Strain classification remains unverified.")
     doc.add_heading("6.5 Governing calculation trace",2)
     doc.add_paragraph(f"{row['Case']} — cut {row['Cut']} {row['Side']}, x={row['Station (m)']:.4f} m, {row['Compression face']} compression; {row['Source mode']}.")
     _table(doc,["Parameter","Value"],[
@@ -177,7 +182,7 @@ def _add_flexure(doc,r,state,source=None):
             ("Neutral axis c (mm)","c"),("Block a (mm)","a"),("fps (MPa)","fps"),("Ac (mm²)","Ac"),("zc (mm)","zc"),("C (kN)","C"),("T (kN)","T"),("Equilibrium residual (kN)","residual"),("Endpoint Mr (kN·m)","Mr"))],[2.4,2.1,2.1])
         low,high=row["low"],row["high"]
         dp,d0,ap=row["dp (mm)"],row["d0 (mm)"],row["Aps projected (mm²)"]
-        phi=r["phi"]*r["phi_w"]
+        phi=r["phi"]
         # Detail the minimum-Pu endpoint; both endpoint values are listed above.
         doc.add_heading("Minimum-Pu endpoint substitution",3)
         _sheet(doc,[
@@ -185,7 +190,7 @@ def _add_flexure(doc,r,state,source=None):
             ("Tendon stress fps","min(fpy, fpe + 6205.28 (dp − c)/le)",f"min({r['fpy']:.3f}, {r['fpe']:.3f} + 6205.28 × ({dp:.3f} − {low['c']:.3f}) / {r['le_mm']:.3f})",_n(low["fps"],3),"MPa"),
             ("Concrete force C","α1 fc Ac / 1000",f"{r['alpha']:.5f} × {r['fc']:.3f} × {low['Ac']:.3f} / 1000",_n(low["C"],3),"kN"),
             ("Tendon force T","Aps,proj fps / 1000",f"{ap:.3f} × {low['fps']:.3f} / 1000",_n(low["T"],3),"kN"),
-            ("Equilibrium residual","C − T − Pu/(φ φw)",f"{low['C']:.4f} − {low['T']:.4f} − ({row['Pu min (kN)']:.4f}) / {phi:.6f}",_n(low["residual"],6),"kN")
+            ("Equilibrium residual","C − T − Pu/φ",f"{low['C']:.4f} − {low['T']:.4f} − ({row['Pu min (kN)']:.4f}) / {phi:.6f}",_n(low["residual"],6),"kN")
         ])
         # Independent rectangle lower bound: never pair endpoint extrema as one state.
         tv=[a["T"]*(dp-d0) for a in (low,high)]
@@ -194,7 +199,7 @@ def _add_flexure(doc,r,state,source=None):
         _sheet(doc,[
             ("Tendon lever bound","BT = min[T(dp − d0)]",f"min({tv[0]:.3f}, {tv[1]:.3f})",_n(min(tv),1),"kN·mm"),
             ("Concrete lever bound","BC = min[C(d0 − zc)]","min("+", ".join(f"{v:.1f}" for v in cv)+")",_n(min(cv),1),"kN·mm"),
-            ("Resistance Mr bound","φ φw (BT + BC)/1000",f"{phi:.6f} × ({min(tv):.3f} + {min(cv):.3f}) / 1000",_n(row["Mr bound (kN·m)"],3),"kN·m"),
+            ("Resistance Mr bound","φ (BT + BC)/1000",f"{phi:.6f} × ({min(tv):.3f} + {min(cv):.3f}) / 1000",_n(row["Mr bound (kN·m)"],3),"kN·m"),
             ("Utilization D/C","Mu / Mr bound",f"{row['Mu (kN·m)']:.3f} / {row['Mr bound (kN·m)']:.3f}" if row["D/C"] is not None else "No positive resistance",_n(row["D/C"],4),"—")
         ])
     else:doc.add_paragraph("At least one axial endpoint has no valid equilibrium in 0 < c < dp. No capacity is reported.")

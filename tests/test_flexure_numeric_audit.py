@@ -104,7 +104,7 @@ def test_report_three_modes_keep_audit_and_governing_numbers():
         d=Document(BytesIO(build_review_docx(p,mode=mode)))
         txt=" ".join(x.text for x in d.paragraphs)
         assert "6.6 Independent numerical verification" in txt
-        assert "Figure 6.2. Governing review case" in txt and "Figure 6.3. Current net section" in txt
+        assert "Figure 6.2. All reviewed strength cases" in txt and "Figure 6.3. Current net section" in txt
         assert "not code/design acceptance" in txt
         sheets.append([tuple(c.text for c in r.cells) for t in d.tables if tuple(c.text for c in t.rows[0].cells)==HEADERS for r in t.rows[1:]])
     assert sheets[0]==sheets[1]==sheets[2]
