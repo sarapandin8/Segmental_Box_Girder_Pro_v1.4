@@ -1,3 +1,15 @@
+# Segmental Box Girder Pro — COMMERCIAL.TENDONLINK.1
+
+## Adopted tendon data → Section 4 (single-source workflow)
+
+- Section 2.4 → Adopted Tendon Data is the only tendon / stressing schedule editor. Existing valid saved schedules remain usable. Strand count is derived from current 1.2 nominal area and the adopted CSI Aps where exact reconciliation is possible; imported CSI Aps, Pj and profiles remain immutable.
+- If no current schedule exists, select the actual stressing arrangement in 2.4 and save once. The workbook's JackFrom is not evidence of jacking order or simultaneous lock-off. If the nominal material area differs from the CSI-inferred area, review supplier data in 2.4 (or 1.2); an explicit reconciled correction and schedule save commit together. No automatic assumption or extra confirmation.
+- 4.1 shows the adopted tendon count, strand configuration, total Aps/Pj and stage count (read-only) and a direct link to 2.4. No strand/count/area/diameter/stage inputs appear in any Section 4 tab. When the source is valid, calculate losses directly, with only remaining loss/construction inputs. Missing or inconsistent source data are explained and not calculated.
+- Changing the adopted model or actual schedule invalidates former loss and CSI trial results through existing current-result fingerprint checks. The previous record remains historical. No calculation formula, AASHTO code basis, report layout, ULS/load-case plots, or project schema change.
+- Keep existing JSON backup. Reopen it in the new version; complete missing actual stressing arrangement only once and calculate in 4.1. See QA_TENDONLINK1.md for verification and scope.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.BG40.LOADFIGURES.2
 
 ## BG40 R10 — force diagrams by load case and ULS

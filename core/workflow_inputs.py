@@ -84,3 +84,34 @@ def inferred_nominal_area(model):
     except (KeyError,ValueError,TypeError,ArithmeticError):
         pass
     return None
+
+
+def save_adopted_schedule(project, schedule, *, nominal_area_mm2=None):
+    """Section 2.4 is the single editor; save only a valid, matching actual schedule.
+
+    Optional explicit supplier-area reconciliation and the schedule commit together.
+    No loss solver runs here. Previously calculated results stay as history and
+    the existing current-result fingerprint rejects them if inputs have changed.
+    """
+    from core.tendon_adoption import adopted_tendon_area_basis, tendon_model_fingerprint
+    tl = project["tendon_layout"]
+    model = tl.get("adopted_model") or {}
+    working = tl.get("model") or {}
+    if (not adopted_tendon_area_basis(project)["ready"] or not working.get("valid")
+            or tendon_model_fingerprint(working) != tendon_model_fingerprint(model)):
+        raise ValueError("Adopt matching current Section 2.4 tendon model first.")
+    proposed = {**project, "materials": dict(project["materials"])}
+    if nominal_area_mm2 is not None:
+        if (nominal_area_mm2 != inferred_nominal_area(model)
+                or (schedule.get("material_basis") or {}).get("area_mm2") != nominal_area_mm2):
+            raise ValueError("Selected nominal strand area does not reconcile with the imported areas.")
+        proposed["materials"]["strand_area_mm2"] = float(nominal_area_mm2)
+    rows, errors = validate_schedule(model, schedule, proposed)
+    if errors:
+        raise ValueError("Actual tendon schedule: " + "; ".join(errors))
+    # Regenerate the immutable CSI Aps and Pj from the adopted model.
+    canonical = {**deepcopy(schedule), "rows": rows}
+    if nominal_area_mm2 is not None:
+        project["materials"]["strand_area_mm2"] = proposed["materials"]["strand_area_mm2"]
+    tl["actual_strand_schedule"] = canonical
+    return canonical

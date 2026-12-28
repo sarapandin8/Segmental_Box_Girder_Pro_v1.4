@@ -2270,7 +2270,7 @@ def _render_calculation_workflow(reg,loss,package):
     st.caption("Enter actual sources once. Open the relevant analysis workspace to calculate or review a confirmed basis.")
     rows=[
         ("4 Prestress Losses","4.1 General","CURRENT ESTIMATE — REVIEW ONLY" if loss else "NOT CURRENT / UNVERIFIED",
-         "Reconciled loss ledger, actual tendon schedule and construction inputs."),
+         "Reconciled loss ledger, adopted Section 2.4 tendon schedule and construction inputs."),
         ("5 FEA Results","5.1 Import / Data Hub",package["status"],
          "Actual three-stage analysis exports and source reconciliation."),
     ]+[(m["workspace"],m["subpage"],m["status"],m["action"]) for m in reg["modules"]]
@@ -7237,92 +7237,107 @@ def _render_tendon_workbook_import() -> None:
             st.rerun()
 
 
-def _render_actual_tendon_schedule(model: dict[str, Any], *, namespace: str = "2_4", inline_recovery: bool = False) -> None:
-    """One shared schedule, calculated from chosen Materials and locked CSI Aps."""
-    from core.workflow_inputs import linked_schedule
-    if not adopted_tendon_area_basis(D)["ready"] or not model:
-        st.warning("Adopt a matching CSI tendon workbook in 2.4.")
+def _open_adopted_tendon_data():
+    """One direct action to the sole tendon schedule editor."""
+    _open_calculation_page("2 Bridge Geometry / Section Properties", "2.4 Tendon Layout Reference")
+    st.session_state["bridge_inline_subpage"] = "2.4 Tendon Layout Reference"
+    st.session_state["tendon_layout_reference_inline_tab"] = "Adopted Tendon Data"
+
+
+def _render_actual_tendon_schedule(model: dict[str, Any]) -> None:
+    """Section 2.4 owns actual strand sizes and stressing sequence."""
+    from core.workflow_inputs import linked_schedule, inferred_nominal_area, save_adopted_schedule
+    working = D.get("tendon_layout", {}).get("model") or {}
+    if (not adopted_tendon_area_basis(D)["ready"] or not model
+            or not working.get("valid") or tendon_model_fingerprint(working) != tendon_model_fingerprint(model)):
+        st.warning("Adopt a matching CSI tendon workbook in 2.4 before saving the schedule.")
         return
-    tl=D["tendon_layout"]; saved=tl.get("actual_strand_schedule") or {}
-    rows,problems=validate_schedule(model,saved,D)
-    fp=model["model_fingerprint"]
-    key=f"smart_schedule_{_project_widget_epoch()}_{fp}_{namespace}"
-    try:
-        linked,basis,issues=linked_schedule(D,model,saved)
-    except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
-        linked,basis,issues=rows,None,[str(exc)]
-    st.markdown("#### Tendon / stressing schedule")
+    saved = D["tendon_layout"].get("actual_strand_schedule") or {}
+    rows, problems = validate_schedule(model, saved, D)
+    fp = model["model_fingerprint"]
+    key = f"adopted_schedule_{_project_widget_epoch()}_{fp}"
+    if st.session_state.pop(key+"_close_after_save", False):
+        st.session_state.pop(key+"_edit", None)
+    st.markdown("#### Adopted tendon / stressing schedule")
+    st.caption("Single source for Section 4 Prestress Losses. Strand quantity comes from adopted CSI Aps and Section 1.2 nominal strand properties; no re-entry in Section 4.")
     if not problems:
-        st.success(f"Confirmed · {len(rows)} tendons · {len({r['Sequence'] for r in rows})} stages · {sum(r['CSI Aps (mm²)'] for r in rows):,.0f} mm². Reused from project.")
-        if not st.checkbox("Edit confirmed schedule",key=key+"_edit"):
-            with st.expander("Saved tendon schedule"):
-                show_engineering_table(pd.DataFrame(rows))
+        st.success(f"Confirmed · {len(rows)} tendons · {len({r['Sequence'] for r in rows})} stages · {sum(r['CSI Aps (mm²)'] for r in rows):,.0f} mm². Reused automatically in Section 4.")
+        with st.expander("Saved tendon schedule"):
+            show_engineering_table(pd.DataFrame(rows))
+        st.button("Open 4.1 Prestress Losses", key=key+"_loss", on_click=_open_calculation_page,
+                  args=("4 Prestress Losses","4.1 General"))
+        if not st.checkbox("Edit adopted tendon / stressing schedule", key=key+"_edit"):
             return
-    length,extent_errors=source_span(D,model)
-    st.caption(f"Imported extent {length:.3f} m. CSI Aps and Pj are read-only; nominal strand size comes from 1.2 Materials.")
-    for issue in extent_errors:st.warning(issue)
-    modes=["Linked Materials + CSI area","Manual / mixed sizes"]
-    default=1 if saved.get("confirmed") and not saved.get("material_basis") and not problems else 0
-    mode=st.radio("Strand size basis",modes,index=default,horizontal=True,key=key+"_mode")
-    auto=mode==modes[0]
-    base=linked if auto else rows
-    if auto and issues:
-        from core.workflow_inputs import inferred_nominal_area
-        candidate=inferred_nominal_area(model)
-        if candidate is not None and basis is not None and candidate!=basis["area_mm2"]:
-            st.info(f"Imported tendon labels use the {candidate:g} mm² nominal inference; Section 1.2 currently uses {basis['area_mm2']:g} mm². If {candidate:g} mm² is the actual supplier area, confirm the correction here once. CSI Aps/Pj are unchanged.")
-            if st.button(f"Confirm {candidate:g} mm² as actual nominal strand area in 1.2",key=key+"_correct_material"):
-                D["materials"]["strand_area_mm2"]=candidate
-                st.rerun()
-        st.warning("Linked strand sizes cannot be reconciled. Review Materials or use documented actual mixed sizes.")
-        for issue in issues:st.write(issue)
-    paired=suggest_lr_stages(base)
-    options=["Current / sequential stages"]+(["Suggest simultaneous L/R pairs"] if paired else [])+["Edit individual stages"]
-    prior_current=saved.get("source_fingerprint")==fp and saved.get("confirmed")
-    idx=1 if paired and not prior_current else 0
-    stage=st.radio("Jacking stage setup",options,index=idx,horizontal=True,key=key+"_stage")
-    st.caption("Same stage = simultaneous jacking AND lock-off. Confirm actual site order; name matching is only a suggestion.")
-    form_key=f"{key}_{modes.index(mode)}_{options.index(stage)}"
+    st.caption("CSI Aps and Pj are read-only. Actual stressing order and simultaneous lock-off must be known; JackFrom specifies the stressing end, not the sequence.")
+    modes = ["Linked Materials + CSI area", "Manual / mixed sizes"]
+    default = 1 if saved.get("confirmed") and not saved.get("material_basis") else 0
+    auto = st.radio("Strand size basis", modes, index=default, horizontal=True, key=key+"_mode") == modes[0]
+    nominal, basis, issues = None, None, []
+    base = rows
+    if auto:
+        try:
+            base, basis, issues = linked_schedule(D, model, saved)
+            inferred = inferred_nominal_area(model)
+            if issues and inferred is not None and inferred != basis["area_mm2"]:
+                st.warning(f"CSI area/count reconciles at {inferred:g} mm² per strand, while Section 1.2 uses {basis['area_mm2']:g} mm². Verify the actual supplier area.")
+                values = [float(basis["area_mm2"]), float(inferred)]
+                chosen = st.radio("Actual nominal strand area (supplier basis)", values,
+                                  format_func=lambda x: f"{x:g} mm² — " + ("keep existing 1.2" if x == values[0] else "update 1.2 when saving schedule"),
+                                  key=key+"_area")
+                if chosen != values[0]:
+                    nominal = chosen
+                    proposal = {**D, "materials": {**D["materials"], "strand_area_mm2": chosen}}
+                    base, basis, issues = linked_schedule(proposal, model, saved)
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            issues = [str(exc)]
+        if issues:
+            st.error(f"Material reconciliation required: {issues[0]} ({len(issues)} issue(s)). Review 1.2 or documented actual mixed sizes.")
+    paired = suggest_lr_stages(base)
+    existing = bool(saved.get("confirmed") and saved.get("source_fingerprint") == fp)
+    options = (["Keep previously saved stages"] if existing else ["Select actual stressing arrangement"]) + [
+        "Sequential — one tendon per stage (import order)"] + (
+        ["Simultaneous L/R pairs — paired jacking and lock-off"] if paired else []) + ["Edit individual stages"]
+    stage = st.selectbox("Actual stressing arrangement", options, key=key+"_stage")
+    edited = [dict(r) for r in base]
+    if stage.startswith("Sequential"):
+        for i, r in enumerate(edited, 1): r["Sequence"] = i
+    elif stage.startswith("Simultaneous"):
+        for r in edited: r["Sequence"] = paired[r["Tendon"]]
+    st.caption("Saving adopts the actual strand/stage basis once. No further tendon confirmation is required in Section 4.")
+    form_key = f"{key}_{int(auto)}_{options.index(stage)}"
     with st.form(form_key):
-        edited=[dict(r) for r in base]
-        if stage=="Suggest simultaneous L/R pairs":
-            for r in edited:r["Sequence"]=paired[r["Tendon"]]
-        if auto and stage!="Edit individual stages":
-            summary=pd.DataFrame(edited)
-            if not summary.empty:
-                sizes=summary.groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons")
-                show_engineering_table(sizes)
+        if auto and stage != "Edit individual stages":
+            if edited:
+                summary = pd.DataFrame(edited)
+                show_engineering_table(summary.groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons"))
                 with st.expander("Tendon-by-tendon area and stage trace"):
                     show_engineering_table(summary)
         else:
-            if not auto:
-                st.caption("Manual actual sizes only where Materials / CSI area do not resolve the physical strand configuration.")
             for i,r in enumerate(edited):
-                a,b,c,d,e=st.columns([1.2,1,1,1.2,1])
+                a,b,c,d,e = st.columns([1.2,1,1,1.2,1])
                 a.write(r["Tendon"])
                 if not auto:
-                    r["Count"]=b.number_input("Strands",1,value=max(1,int(r["Count"])),step=1,key=f"{form_key}_n{i}")
-                    r["Diameter (mm)"]=c.number_input("Diameter (mm)",.1,value=float(r["Diameter (mm)"]),key=f"{form_key}_d{i}")
-                    r["Strand area (mm²)"]=d.number_input("Area/strand",.01,value=float(r["Strand area (mm²)"]),key=f"{form_key}_a{i}")
+                    r["Count"] = b.number_input("Strands",1,value=max(1,int(r["Count"])),step=1,key=f"{form_key}_n{i}")
+                    r["Diameter (mm)"] = c.number_input("Diameter (mm)",.1,value=float(r["Diameter (mm)"]),key=f"{form_key}_d{i}")
+                    r["Strand area (mm²)"] = d.number_input("Area/strand",.01,value=float(r["Strand area (mm²)"]),key=f"{form_key}_a{i}")
                 else:
-                    b.write(r["Count"]);c.write(r["Diameter (mm)"]);d.write(r["Strand area (mm²)"])
-                if stage=="Edit individual stages":
-                    r["Sequence"]=e.number_input("Jack stage",1,len(rows),int(r["Sequence"]),step=1,key=f"{form_key}_j{i}")
-                else:e.write(r["Sequence"])
-        confirmed=st.checkbox("I confirm these are the actual tendon sizes and stressing sequence",key=form_key+"_confirmed")
-        submit=st.form_submit_button("Save / validate tendon schedule",disabled=bool(auto and issues),type="primary")
+                    b.write(r["Count"]); c.write(r["Diameter (mm)"]); d.write(r["Strand area (mm²)"])
+                if stage == "Edit individual stages":
+                    r["Sequence"] = e.number_input("Jack stage",1,len(edited),int(r["Sequence"]),step=1,key=f"{form_key}_j{i}")
+                else: e.write(r["Sequence"])
+        blocked = bool(issues or stage == "Select actual stressing arrangement")
+        submit = st.form_submit_button("Save adopted tendon schedule", disabled=blocked, type="primary")
     if submit:
-        candidate={"source_fingerprint":fp,"rows":edited,"confirmed":confirmed}
-        if auto:candidate["material_basis"]=basis
-        _,errors=validate_schedule(model,candidate,D)
-        if errors:
-            st.error("Schedule not saved. Review the following items.")
-            for issue in errors:st.write(issue)
-        else:
-            tl["actual_strand_schedule"]=candidate
+        candidate = {"source_fingerprint":fp, "rows":edited, "confirmed":True}
+        if auto: candidate["material_basis"] = basis
+        try:
+            save_adopted_schedule(D, candidate, nominal_area_mm2=nominal)
+            st.session_state[key+"_close_after_save"] = True
             st.rerun()
-    if problems and not submit:
-        st.info("Confirm the proposed schedule once; all prestress pages will reuse it. No calculation until confirmed.")
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            st.error(f"Schedule not saved: {exc}")
+    if problems:
+        st.info("Complete the actual arrangement here once to enable Section 4. Adopted CSI tendon geometry and forces are unchanged.")
 
 
 def render_tendon_layout_reference() -> None:
@@ -10673,11 +10688,9 @@ def _show_segmental_result(result, *, detailed=True):
     st.caption("Do not add this complete total loss to a CSI analysis that already models any of these components. Reconcile the CSI load/stage basis before using equivalent loss inputs.")
 
 
-def _calculate_shared_loss(cfg, *, schedule=None, nominal_area=None):
-    from core.loss_workflow import calculate, calculate_with_schedule
+def _calculate_shared_loss(cfg):
+    from core.loss_workflow import calculate
     with st.spinner("Calculating all six losses; checking mesh refinement and independent numerical reconciliation..."):
-        if schedule is not None:
-            return calculate_with_schedule(D,cfg,schedule,nominal_area_mm2=nominal_area)
         return calculate(D,cfg)
 
 
@@ -10729,82 +10742,45 @@ def _render_final_sls_trial_factor(result):
         st.caption("No separate factor confirmation is needed to view this trial. Optional CSI force reconciliation and recording are available under 4.6 / QA.")
 
  
-def _loss_schedule_setup(model,saved,rows,problems):
-    """Prepare schedule choices outside the one calculation form; never change D."""
-    from core.workflow_inputs import linked_schedule,inferred_nominal_area
-    key=f"loss_schedule_{_project_widget_epoch()}_{model['model_fingerprint'][:16]}"
-    if not problems:
-        st.caption(f"Saved stressing sequence: {len(rows)} tendons · {len({r['Sequence'] for r in rows})} stages. Reused automatically.")
-        with st.expander("Saved tendon schedule"):
-            show_engineering_table(pd.DataFrame(rows))
-        if not st.checkbox("Edit tendon / stressing schedule",key=key+"_edit"):
-            return None
-    st.markdown("#### Tendon / stressing schedule")
-    st.caption("One calculation adopts the actual schedule below. Same stage means simultaneous jacking AND lock-off; CSI Aps and Pj remain read-only.")
-    modes=["Linked Materials + CSI area","Manual / mixed sizes"]
-    mode=st.radio("Strand size basis",modes,index=1 if saved.get("confirmed") and "material_basis" not in saved else 0,
-                  horizontal=True,key=key+"_mode")
-    auto=mode==modes[0];nominal=None;basis=None;issues=[]
-    if auto:
+def _render_adopted_loss_tendon_source(model, rows, problems):
+    """Read-only Section 4 summary of adopted CSI data, never a second editor."""
+    st.markdown("#### Adopted tendon data · Section 2.4")
+    ts = model.get("tendons") or []
+    aps = sum(float(t["area_mm2"]) for t in ts)
+    pj = sum(float(t["force_imported_kN"]) for t in ts)
+    a,b,c,d = st.columns(4)
+    with a: card("TENDONS", str(len(ts)), "Adopted source")
+    with b: card("TOTAL Aps", f"{aps:,.0f} mm²", "Imported steel area")
+    with c: card("TOTAL Pj", f"{pj:,.1f} kN", "Imported jacking force")
+    with d: card("JACK STAGES", "REVIEW IN 2.4" if problems else str(len({r["Sequence"] for r in rows})),
+                 "Actual stressing arrangement", "warn" if problems else "pass")
+    if problems:
+        # Size data already present in the adopted source are visible even if
+        # the missing item is the actual stressing sequence. Never attest a parser inference.
+        from core.workflow_inputs import linked_schedule, inferred_nominal_area
         try:
-            linked,basis,issues=linked_schedule(D,model,saved)
-            inferred=inferred_nominal_area(model)
-            if issues and inferred is not None and inferred!=basis["area_mm2"]:
-                st.warning(f"Section 1.2 area {basis['area_mm2']:g} mm² does not match the CSI tendon areas. The imported count reconciles at {inferred:g} mm² per strand; verify the actual supplier specification.")
-                values=[float(basis["area_mm2"]),float(inferred)]
-                chosen=st.radio("Actual nominal strand area (supplier basis)",values,
-                                format_func=lambda x:f"{x:g} mm² — "+("keep existing 1.2" if x==values[0] else "use this actual area and update 1.2 on successful calculation"),
-                                key=key+"_area")
-                if chosen!=values[0]:
-                    nominal=chosen
-                    proposal={**D,"materials":{**D["materials"],"strand_area_mm2":chosen}}
-                    linked,basis,issues=linked_schedule(proposal,model,saved)
-            base=linked
-        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
-            base=rows;issues=[str(exc)]
+            linked_rows, _, linked_issues = linked_schedule(D, model, {})
+            if not linked_issues:
+                summary = pd.DataFrame(linked_rows).groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons")
+                labels = [f"{int(r['Tendons'])} × {int(r['Count'])}-T{float(r['Diameter (mm)']):g} ({float(r['Strand area (mm²)']):g} mm²/strand)" for r in summary.to_dict("records")]
+                st.markdown("**Linked strand configuration (2.4 / 1.2):** " + " · ".join(labels))
+            elif inferred_nominal_area(model) is not None:
+                groups = pd.Series([t.get("strand_label") or str(t.get("strand_count"))+" strands" for t in ts]).value_counts()
+                st.markdown("**Imported strand labels (nominal-area inference only):** " + " · ".join(f"{n} × {label}" for label,n in groups.items()))
+        except (ValueError,TypeError,KeyError,ArithmeticError):
+            pass
+        st.caption("The CSI areas and forces are adopted. Resolve any remaining physical strand basis / actual stressing sequence in Section 2.4; no tendon inputs are entered here.")
+        with st.expander("Adopted CSI tendon trace (read-only)"):
+            show_engineering_table(pd.DataFrame([{"Tendon":t["tendon"],"CSI Aps (mm²)":t["area_mm2"],
+                                                  "CSI Pj (kN)":t["force_imported_kN"]} for t in ts]))
+        st.warning("Adopted tendon schedule requires review in Section 2.4: " + problems[0])
     else:
-        base=rows
-    if issues:
-        st.error(f"Strand area reconciliation required: {issues[0]} ({len(issues)} issue(s)). Select the actual area or manual sizes.")
-    paired=suggest_lr_stages(base)
-    existing=bool(saved.get("confirmed") and saved.get("source_fingerprint")==model["model_fingerprint"])
-    options=(["Keep previously saved stages"] if existing else ["Select actual stressing arrangement"])+["Sequential — one tendon per stage (import order)"]+(["Simultaneous L/R pairs — paired jacking and lock-off"] if paired else [])+["Edit individual stages"]
-    stage=st.selectbox("Actual stressing arrangement",options,key=key+"_stage")
-    edited=[dict(r) for r in base]
-    if stage.startswith("Sequential"):
-        for i,r in enumerate(edited,1):r["Sequence"]=i
-    elif stage.startswith("Simultaneous"):
-        for r in edited:r["Sequence"]=paired[r["Tendon"]]
-    return dict(auto=auto,basis=basis,nominal=nominal,issues=issues,stage=stage,rows=edited,key=key,model=model)
-
-
-def _loss_schedule_form_rows(setup):
-    if setup is None:return None
-    edited=setup["rows"];auto=setup["auto"];stage=setup["stage"]
-    if auto and stage!="Edit individual stages":
-        summary=pd.DataFrame(edited)
-        if not summary.empty:
-            show_engineering_table(summary.groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons"))
-            with st.expander("Tendon-by-tendon area and stage trace"):
-                show_engineering_table(summary)
-    else:
-        st.caption("Enter actual sizes / stage numbers only where the linked proposal is not applicable.")
-        form_key=setup["key"]+"_form_rows"
-        for i,r in enumerate(edited):
-            a,b,c,d,e=st.columns([1.2,1,1,1.2,1])
-            a.write(r["Tendon"])
-            if not auto:
-                r["Count"]=b.number_input("Strands",1,value=max(1,int(r["Count"])),step=1,key=f"{form_key}_n{i}")
-                r["Diameter (mm)"]=c.number_input("Diameter (mm)",.1,value=float(r["Diameter (mm)"]),key=f"{form_key}_d{i}")
-                r["Strand area (mm²)"]=d.number_input("Area/strand",.01,value=float(r["Strand area (mm²)"]),key=f"{form_key}_a{i}")
-            else:
-                b.write(r["Count"]);c.write(r["Diameter (mm)"]);d.write(r["Strand area (mm²)"])
-            if stage=="Edit individual stages":
-                r["Sequence"]=e.number_input("Jack stage",1,len(edited),int(r["Sequence"]),step=1,key=f"{form_key}_j{i}")
-            else:e.write(r["Sequence"])
-    candidate={"source_fingerprint":setup["model"]["model_fingerprint"],"rows":edited,"confirmed":True}
-    if auto:candidate["material_basis"]=setup["basis"]
-    return candidate
+        summary = pd.DataFrame(rows).groupby(["Count","Diameter (mm)","Strand area (mm²)"],dropna=False).size().reset_index(name="Tendons")
+        labels = [f"{int(r['Tendons'])} × {int(r['Count'])}-T{float(r['Diameter (mm)']):g} ({float(r['Strand area (mm²)']):g} mm²/strand)" for r in summary.to_dict("records")]
+        st.markdown("**Strand configuration:** " + " · ".join(labels))
+        with st.expander("Adopted tendon schedule (read-only)"):
+            show_engineering_table(pd.DataFrame(rows))
+    st.button("Open 2.4 Adopted Tendon Data",key="loss_open_tendon_data",on_click=_open_adopted_tendon_data)
 
 
 def _render_shared_loss_view(result,sub):
@@ -10903,15 +10879,18 @@ def _render_loss_compact_readiness():
         basis=adopted_tendon_area_basis(D)
         if not basis["ready"]:
             st.warning("Tendon source: "+basis["note"]+" Review Section 2.4.")
+            st.button("Open 2.4 Adopted Tendon Data",key="loss_compact_open_tendon_data",on_click=_open_adopted_tendon_data)
             return
         if not working.get("valid") or tendon_model_fingerprint(working)!=tendon_model_fingerprint(model):
             st.warning("Working and adopted tendon layouts differ. Review and adopt the correct Section 2.4 source.")
+            st.button("Open 2.4 Adopted Tendon Data",key="loss_compact_open_tendon_data",on_click=_open_adopted_tendon_data)
             return
         schedule=tl.get("actual_strand_schedule") or {}
         _,problems=validate_schedule(model,schedule,D)
         _,span_problems=source_span(D,model)
         if problems:
-            st.warning("Strand / jack schedule requires confirmation: "+problems[0])
+            st.warning("Strand / jack schedule requires confirmation in Section 2.4: "+problems[0])
+            st.button("Open 2.4 Adopted Tendon Data",key="loss_compact_open_tendon_data",on_click=_open_adopted_tendon_data)
             if not schedule.get("confirmed") or "material_basis" in schedule:
                 from core.workflow_inputs import linked_schedule
                 _,_,area_problems=linked_schedule(D,model,schedule)
@@ -10977,10 +10956,12 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
     area_basis = adopted_tendon_area_basis(D)
     if not area_basis["ready"]:
         st.error(f"Tendon source: {area_basis['note']} Import and adopt the matching Section 2.4 tendon layout before calculating losses.")
+        st.button("Open 2.4 Adopted Tendon Data",key="loss_open_tendon_data",on_click=_open_adopted_tendon_data)
         return
     working = D.get("tendon_layout", {}).get("model") or {}
     if not working.get("valid") or tendon_model_fingerprint(working) != tendon_model_fingerprint(model):
         st.error("Working tendon layout differs from the adopted source. Review and adopt the correct model in Section 2.4 → Adopted Tendon Data.")
+        st.button("Open 2.4 Adopted Tendon Data",key="loss_open_tendon_data",on_click=_open_adopted_tendon_data)
         return
     try:
         rows, problems = validate_schedule(model,schedule,D)
@@ -10992,16 +10973,20 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
     a,b,c=st.columns(3)
     with a: card("TENDON LAYOUT", "MATCHED", f"{escape(str(model.get('active_bridge_object')))} · {len(rows)} tendons", "pass")
     with b: card("STRAND / JACK SCHEDULE", "REVIEW REQUIRED" if problems else "CONFIRMED",
-                 "Select actual size and stages below" if problems else "Reused from project",
+                 "Resolve in Section 2.4" if problems else "Reused from Section 2.4",
                  "warn" if problems else "pass")
     valid_fea = sum(bool(p.get("valid")) for p in D.get("fea_results",{}).get("stage_imports",{}).values())
     with c: card("FEA SOURCE CHECK", "REVIEW REQUIRED" if span_problems else ("MATCHED" if valid_fea else "NOT REQUIRED YET"),
                  "Review source extents" if span_problems else "Loss calculation does not require final SLS results",
                  "warn" if span_problems else "info")
+    _render_adopted_loss_tendon_source(model, rows, problems)
     if span_problems:
         st.error("FEA / tendon extent mismatch — fix the source in Section 5.1 / 2.4 before calculating.")
         for problem in span_problems: st.write(problem)
         st.info("Resolve the source extent before calculating. No loss result has been generated.")
+        return
+    if problems:
+        st.button("Calculate all prestress losses",type="primary",key="loss_blocked_calculate",disabled=True)
         return
     ps=D["prestress"];m=D["materials"]
     old=ps.get("segmental_time_step_inputs") or {}
@@ -11015,7 +11000,6 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
             except (ValueError,TypeError,KeyError,ArithmeticError,np.linalg.LinAlgError) as exc:st.error(str(exc))
         _render_shared_loss_view(result,sub)
         return
-    setup=_loss_schedule_setup(model,schedule,rows,problems)
     st.caption("Supported: one simply supported prismatic span; one stressing campaign, single or simultaneous one-end jacking groups with joint lock-off; released self-weight and one subsequent sustained SDL. Gross elastic section and freely sliding external tendons. Other staging requires separate analysis.")
     source_fields=("mu_external","wobble_external_per_m","anchor_set_mm","segment_age_at_transport_days","span_assembly_duration_days","crsh_construction_method","crsh_time_step_age_source")
     before_source=tuple(ps.get(k) for k in source_fields)
@@ -11061,7 +11045,6 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
     if not m.get("relaxation_data_reference"):
         st.warning("Steel relaxation data in 1.2 has no supplier reference; these are preliminary values. The calculation remains an engineering-review estimate.")
     with st.form(key):
-        candidate=_loss_schedule_form_rows(setup)
         c1,c2=st.columns(2)
         with c1:
             tc=st.number_input("End of curing / drying start age (days)",min_value=0.,value=float(old.get("curing_age_days",7)),step=1.,help="Actual curing end; 7 days is only a suggested trial value.")
@@ -11088,13 +11071,10 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
                 cm=st.number_input("Creep calibration factor",min_value=.01,max_value=10.,value=float(old.get("creep_multiplier",1)) if old_linked else 1.,step=.05)
                 sm=st.number_input("Shrinkage calibration factor",min_value=.01,max_value=10.,value=float(old.get("shrink_multiplier",1)) if old_linked else 1.,step=.05)
             reason=st.text_input("Override basis / test or construction reference",value=str(old.get("override_note","")) if old_linked else "")
-        st.caption("Calculate uses the displayed actual schedule, dates, PT hardware and material/load inputs as the reviewed basis. No separate confirmation or schedule save. Trial values and scope limitations remain your responsibility.")
-        blocked=bool(setup and (setup["issues"] or setup["stage"]=="Select actual stressing arrangement"))
-        run=st.form_submit_button("Calculate all prestress losses",type="primary",disabled=blocked)
+        st.caption("Calculate reads the saved Section 2.4 schedule and the displayed construction/material/load inputs. No tendon input or extra confirmation is required.")
+        run=st.form_submit_button("Calculate all prestress losses",type="primary")
     if run:
-        if blocked:
-            st.error("Resolve the actual strand area and stressing arrangement before calculation.")
-        elif adv and not reason.strip():
+        if adv and not reason.strip():
             st.error("Document the engineering basis for advanced overrides.")
         elif not mod["value_mpa"] and not (adv and measured):
             st.error("A measured stage modulus is required outside the code estimate range.")
@@ -11112,7 +11092,7 @@ def render_prestress_effective_prestress_source_map(sub="4.6 Effective Prestress
                      relaxation_70_pct=linked["relaxation_70_pct"],relaxation_80_pct=linked["relaxation_80_pct"],
                      source_trace=linked)
             try:
-                _calculate_shared_loss(cfg,schedule=candidate,nominal_area=setup["nominal"] if setup else None)
+                _calculate_shared_loss(cfg)
                 st.session_state.pop(f"loss_edit_{_project_widget_epoch()}_True",None)
                 st.rerun()
             except (ValueError,TypeError,KeyError,ArithmeticError,np.linalg.LinAlgError) as exc:
@@ -11143,7 +11123,7 @@ def page_prestress_losses(sub: str) -> None:
         on_change=_sync_psloss_inline_subpage_to_sidebar,
     )
     st.markdown(
-        f'<div class="note-box"><b>Dedicated Prestress Losses workspace:</b> Active subpage = {selected_psloss_subpage}. All six components, final prestress and the transfer ledger are calculated together. Calculate once in 4.1 and review each loss component in its own tab.</div>',
+        f'<div class="note-box"><b>Dedicated Prestress Losses workspace:</b> Active subpage = {selected_psloss_subpage}. All six components, final prestress and the transfer ledger are calculated together. Tendon data are read from Section 2.4. Calculate once in 4.1 and review each loss component in its own tab.</div>',
         unsafe_allow_html=True,
     )
 
