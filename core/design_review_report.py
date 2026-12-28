@@ -159,7 +159,7 @@ def _add_flexure(doc,r,state,source=None):
     from visualization.report_span_figures import png
     doc.add_picture(png(moment_chart(span_view(r,row["Case"],"Both",source=source))),width=Inches(CONTENT_WIDTH))
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
-    doc.add_paragraph(f"Figure 6.2. Governing review case {row['Case']}: signed Mu Min/Max envelope and orange Mr lower bounds at actual cut identities (top compression positive). Unresolved or undemanded directional capacity is not plotted as zero. No coincident envelope vector inferred.",style="Caption")
+    doc.add_paragraph(f"Figure 6.2. Governing review case {row['Case']}: signed Mu Min/Max envelope and orange Mr lower bounds at actual cut identities (top compression positive, plotted downward). Unresolved or undemanded directional capacity is not plotted as zero. No coincident envelope vector inferred.",style="Caption")
     doc.add_heading("6.5 Governing calculation trace",2)
     doc.add_paragraph(f"{row['Case']} — cut {row['Cut']} {row['Side']}, x={row['Station (m)']:.4f} m, {row['Compression face']} compression; {row['Source mode']}.")
     _table(doc,["Parameter","Value"],[
@@ -292,6 +292,18 @@ def _add_member_review(doc,project,review=None):
     doc.add_picture(_member_figure(r),width=Inches(CONTENT_WIDTH))
     doc.paragraphs[-1].paragraph_format.keep_with_next=True
     doc.add_paragraph("Figure 7-M1. Governing case at each actual cut. No interpolation or coincident extrema assumed.",style="Caption")
+    from visualization.report_span_figures import member_force_chart, png
+    for comp,caption in (
+        ("V2","Signed shear envelope from the dedicated ULS source. Orange ±φVn,max is the concrete shear cap only within the reviewed B-region; not the actual reinforcement-dependent resistance."),
+        ("T","Signed torsion envelope from the dedicated ULS source. No independent torsional resistance is established by this member review; see combined dimension and reinforcement checks.")):
+        try:
+            image=png(member_force_chart(project,r,c,comp))
+        except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
+            doc.add_paragraph("Member "+comp+" diagram withheld — "+str(exc),style="Caption")
+            continue
+        doc.add_picture(image,width=Inches(CONTENT_WIDTH))
+        doc.paragraphs[-1].paragraph_format.keep_with_next=True
+        doc.add_paragraph("Figure 7-"+comp+". "+caption+" Grey areas lie outside the reviewed B-region.",style="Caption")
     doc.add_heading("7.3 Shear and torsion reinforcement demand",2)
     doc.add_paragraph("Symmetric vertical shear only; torsion steel is added to web shear steel and required in each exterior wall. Minimum shear steel and strict spacing screen follow 5.7.2.5/6; no torsion threshold waiver or Al reduction.")
     _table(doc,["Reviewed requirement","Governing value"],[

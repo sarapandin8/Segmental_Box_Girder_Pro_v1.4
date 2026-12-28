@@ -1,7 +1,7 @@
 """BG40 R10 case overlays and standalone scalar envelopes; native source signs.
 
 Both Plotly and Word consume the same plotted traces and summary fields.
-No load case is fabricated, combined, resampled or sign-flipped.
+No load case is fabricated, combined, resampled or sign-flipped. M3 is displayed on a reversed vertical axis.
 """
 from html import escape,unescape
 from io import BytesIO
@@ -12,6 +12,7 @@ import plotly.graph_objects as go
 from core.report_forces import case_force_data
 from visualization.report_span_figures import BLUE, FILL, envelope, line, layout
 from core.fea_results import FORCE_COMPONENTS
+from visualization.figure_system import apply_response_format
 
 COMPONENTS = {"P":("Axial Force","kN"),"V2":("Shear Force","kN"),
               "T":("Torsion","kN·m"),"M3":("Bending Moment","kN·m")}
@@ -87,7 +88,8 @@ def _style(fig,d,c,title,subtitle,summary,kind):
                      zeroline=True,zerolinecolor="#202020",zerolinewidth=1.6,tickformat=",~g")
     # Include a visible zero reference without changing any data values.
     fig.add_hline(y=0,line_color="#202020",line_width=1.25,layer="below")
-    return fig
+    if c=="M3":fig.update_yaxes(title_text=axis+" — positive down")
+    return apply_response_format(fig,positive_down=(c=="M3"))
 
 def uls_envelope_figure(d,c,case=None):
     b=case_force_data(d,case);v=b["components"][c];x=[a[0] for a in b["keys"]]
@@ -146,7 +148,7 @@ def word_png(fig):
     """Full-width high-res Word figure with matching Plotly trace data."""
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.ticker import MaxNLocator,FuncFormatter
+    from matplotlib.ticker import MaxNLocator,FuncFormatter,MultipleLocator
     meta=fig.layout.meta;cases=meta["kind"]=="cases"
     f=Figure(figsize=(7.2,3.65),dpi=240)
     FigureCanvasAgg(f)
@@ -159,7 +161,7 @@ def word_png(fig):
             name="\n".join(wrap(name,25,break_long_words=True,break_on_hyphens=False))
         label=name if t.showlegend is not False else "_nolegend_"
         if t.fill=="toself":
-            ax.fill(x,y,color="#22d3ee",alpha=.38,linewidth=0,label=label,zorder=1)
+            ax.fill(x,y,color="#22d3ee",alpha=.46,linewidth=0,label=label,zorder=1)
             continue
         marker={"diamond":"D","circle":"o"}.get(t.marker.symbol,"o")
         ls={"dash":"--","dot":":","dashdot":"-."}.get(t.line.dash,"-") if "lines" in (t.mode or "") else "None"
@@ -172,10 +174,15 @@ def word_png(fig):
     ax.grid(True,ls=":",lw=.55,color="#d1d5da");ax.set_axisbelow(True)
     for sp in ax.spines.values():sp.set_color("#8e99a5");sp.set_linewidth(.65)
     ax.set_xlim(*fig.layout.xaxis.range)
+    if fig.layout.yaxis.range:ax.set_ylim(*fig.layout.yaxis.range)
+    elif fig.layout.yaxis.autorange=="reversed":ax.invert_yaxis()
     ax.set_xlabel(clean(fig.layout.xaxis.title.text),fontsize=8.5)
     ax.set_ylabel(clean(fig.layout.yaxis.title.text),fontsize=8.5)
     ax.tick_params(labelsize=7.8)
-    ax.xaxis.set_major_locator(MaxNLocator(7));ax.yaxis.set_major_locator(MaxNLocator(5))
+    if isinstance(fig.layout.xaxis.dtick,(int,float)) and fig.layout.xaxis.dtick>0:
+        ax.xaxis.set_major_locator(MultipleLocator(fig.layout.xaxis.dtick))
+    else:ax.xaxis.set_major_locator(MaxNLocator(9,steps=[1,2,2.5,5,10]))
+    ax.yaxis.set_major_locator(MaxNLocator(6,steps=[1,2,2.5,5,10]))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v,p:f"{v:,.4g}" if abs(v)<1 else f"{v:,.2f}".rstrip("0").rstrip(".")))
     f.text(.5,.968,clean(meta["title"]),ha="center",va="top",fontsize=11,fontweight="bold")
     f.text(.5,.915,"\n".join(wrap(clean(meta["subtitle"]),105)),ha="center",va="top",fontsize=8)

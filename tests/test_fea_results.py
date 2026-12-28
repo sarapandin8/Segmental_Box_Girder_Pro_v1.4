@@ -208,7 +208,8 @@ def test_fea5b_component_review_frame_governing_point_and_chart_style():
     assert fig.layout.legend.y < 0
     assert "CSiBridge scalar component envelope" in fig.layout.title.text
     assert "M3 → Mx" in fig.layout.title.text
-    assert fig.layout.yaxis.title.text == "Bending moment, M3 = Mx (kN·m)"
+    assert fig.layout.yaxis.title.text == "Bending moment, M3 = Mx (kN·m) — positive down"
+    assert fig.layout.yaxis.autorange == "reversed"
     assert "%{x:.4f}" in fig.data[0].hovertemplate
 
 

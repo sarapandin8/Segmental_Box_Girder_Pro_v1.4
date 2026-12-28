@@ -286,6 +286,17 @@ def add_criteria(doc,project,table,sheet):
     ])
     _note(doc,"Material inputs only. Nominal strand area is not used to override the imported tendon source area; confirmed actual sizes and applied jack order are reported in 2.4 if available.")
     try:
+        from core.concrete_properties import reference_values, mode, reference_discrepancies
+        ref=reference_values(m)
+        _note(doc,f"Concrete property basis: {mode(project)}. AASHTO 2020 normal-weight reference: Ec={ref['Ec_mpa']:,.1f} MPa (5.4.2.4-1), fr={ref['fr_mpa']:.3f} MPa (5.4.2.6, λ=1), β1={ref['beta1']:.5f} (5.6.2.2).")
+        if ref["nominal_density"]:
+            _warn(doc,"Reference Ec uses nominal 0.145 kcf (K1=1) because stored DL unit weight is outside the equation range; no change to the stored DL unit weight.")
+        if reference_discrepancies(m,ref):
+            _note(doc,"Stored project values differ from the code reference; confirm the intended adopted material basis. Section 4 uses its separate stressing-age Eci.")
+    except (ValueError,KeyError,TypeError,ArithmeticError):
+        _warn(doc,"Concrete code-estimate reference unavailable; review the material basis.")
+
+    try:
         fc,fci=_number(m["fc_mpa"],positive=True),_number(m["fci_mpa"],positive=True)
         if fci>fc:_warn(doc,"Stored stressing strength exceeds stored 28-day strength; verify material basis.")
     except (KeyError,ValueError,TypeError):_warn(doc,"Material strength input missing or invalid.")

@@ -55,7 +55,9 @@ def test_both_faces_signed_full_span_and_exact_values(reviewed):
         for k,y in zip(v["keys"],dc.y):
             rr=v["by"].get((face,k))
             assert y==(rr["D/C"] if rr else None)
-    assert trace(f,"Mr bound · Top").line.dash=="dash"
+    assert trace(f,"Mr bound · Top").line.dash=="solid"
+    assert f.layout.yaxis.autorange=="reversed"
+    assert ratio.layout.yaxis.autorange!="reversed"
     assert trace(f,"Mr bound · Top").line.color==RESISTANCE
     assert list(trace(ratio,"Limit = 1.0").y)==[1.,1.]
     assert r==old

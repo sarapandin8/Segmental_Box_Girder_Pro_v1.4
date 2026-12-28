@@ -1,3 +1,27 @@
+# Segmental Box Girder Pro — COMMERCIAL.CHARTSTD.1
+
+- Consistent engineering response-diagram style: framed axes, fine grids, black zero line, blue/cyan min/max envelope, orange evaluated resistance or limit; signed M3 positive downward without changing source values.
+- Section 7.3/7.4 now show actual signed V2/T demand (case or overall envelope) and the current concrete shear cap where applicable. No standalone torsional resistance is inferred. Source-only previews available before member review; Word includes reviewed member diagrams.
+- Existing calculation logic, AASHTO 2020 material basis, Project JSON and limitations unchanged. Final regression 683 passed. See QA_CHARTSTD1.md.
+
+---
+
+# Segmental Box Girder Pro — COMMERCIAL.MATBASIS.1
+
+- Materials: one choice between adopted project/measured Ec/fr and linked normal-weight AASHTO 2020 estimates; derived beta1 follows f′c, stage Eci remains separate. Explicit warning for nominal density Ec reference outside equation density range.
+- Actual BG45 calculation checked on a detached 50 MPa trial; no external FEA modification or adopted flexural resistance change. CSI benchmark distinguishes bonding and wobble.
+- See QA_MATBASIS1.md.
+
+---
+
+# Segmental Box Girder Pro — COMMERCIAL.FLEXBENCH.1
+
+- Section 6.3 optional CSI Flexural Check workbook comparison (AASHTO 2014 reference versus current restricted AASHTO 2020 app review).
+- 88 actual BG45 cuts reconciled; imported CSI resistance, raw app M3 envelope, app restricted bound, conditional φ=0.90 sensitivity, and CSI bonded-form reverse-check are separate. Export benchmark chart/CSV/Word. Does not substitute CSI strength or change any design engine.
+- See QA_FLEXBENCH1.md for exact actual-project reconciliation, limitations and next engineering milestone.
+
+---
+
 # Segmental Box Girder Pro — COMMERCIAL.TENDONLINK.2
 
 ## Automatic adopted tendon schedule reconciliation

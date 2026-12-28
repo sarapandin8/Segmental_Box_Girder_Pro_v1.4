@@ -1,4 +1,4 @@
-"""BG40 R10 result-figure standard. Display only; no resistance models here.
+"""Engineering response diagrams. Display only; no resistance models here.
 
 Scalar min/max envelopes, limits and source identifiers are separate. Missing
 values remain gaps. A single-state curve or one-sided bound is not an envelope.
@@ -11,10 +11,10 @@ import math
 import re
 import numpy as np
 import plotly.graph_objects as go
-from visualization.figure_system import apply_engineering_figure_layout, plotly_config_for_view_mode
+from visualization.figure_system import apply_engineering_figure_layout, plotly_config_for_view_mode, apply_response_format
 from core.report_style import ENVELOPE_BLUE as BLUE, ENVELOPE_FILL as CYAN, LIMIT_ORANGE as ORANGE
 
-FILL="rgba(34,211,238,0.38)"
+FILL="rgba(34,211,238,0.46)"
 INK="#172033"
 SECOND="#16868c"
 THIRD="#7857a6"
@@ -42,7 +42,7 @@ def layout(fig,title,ylabel,*,subtitle="",extent=None,scope=None,xlabel="Distanc
         if scope is not None:
             for lo,hi in ((extent[0],scope[0]),(scope[1],extent[1])):
                 if hi-lo>1e-8: fig.add_vrect(x0=lo,x1=hi,fillcolor="#e6e9ed",opacity=.6,line_width=0,layer="below")
-    return fig
+    return apply_response_format(fig)
 
 def line(fig,x,y,name,*,color=BLUE,dash="solid",marker="circle",custom=None,fill=None,mode="lines+markers",showlegend=True,visible=True):
     # Explicit None (not zero); Plotly and Agg do not join missing vertices.
@@ -144,6 +144,39 @@ def member_chart(result,kind,case=None,config=None):
     return layout(fig,titles[kind][0],titles[kind][1],subtitle=case or "Per-cut maxima across reviewed cases",
                   extent=extent,scope=scope)
 
+def member_force_chart(project, result, config, component, case=None):
+    """Signed force envelopes from the reviewed dedicated member ULS source.
+
+    Unlike member rows (absolute component bounds), these traces preserve
+    every actual Min/Max ordinate. The only force limit shown is the already
+    calculated symmetric concrete shear cap, within the reviewed B-region.
+    No standalone torsional resistance is established by this review.
+    """
+    from core.report_forces import force_stage_data, case_force_data
+    from core.joint_envelope import source
+    if component not in ("V2","T"):
+        raise ValueError("Member force diagram requires V2 or T.")
+    payload=source(project,"dedicated")
+    if payload["sha256"]!=result["source"]["sha256"]:
+        raise ValueError("Member force source changed; recalculate the review.")
+    data=case_force_data(force_stage_data(payload,"uls",project["project"]["bridge_object"]),case)
+    v=data["components"][component];x=[k[0] for k in data["keys"]]
+    def labels(rows):
+        return [f"{r['OutputCase']} / {r['StepType'] or 'Single'} · Cut {r['SectCutNum']} {r['LocType']} · Excel row {r['SourceRow']}" for r in rows]
+    fig=go.Figure()
+    envelope(fig,x,v["lo"],v["hi"],lo_custom=labels(v["lo_rows"]),hi_custom=labels(v["hi_rows"]))
+    scope=[config["start_m"],config["end_m"]];extent=[x[0],x[-1]]
+    if component=="V2":
+        cap=result["phi"]*result["vn_cap_kn"]
+        limit(fig,scope,cap,"+ φVn,max (concrete shear cap)")
+        limit(fig,scope,-cap,"− φVn,max (concrete shear cap)")
+    extrema(fig,x,v["lo"],"Min",kind="min",custom=labels(v["lo_rows"]))
+    extrema(fig,x,v["hi"],"Max",custom=labels(v["hi_rows"]))
+    title,axis=("ULS member shear — V2","Shear force (kN)") if component=="V2" else ("ULS member torsion — T","Torsion (kN·m)")
+    return layout(fig,title,axis,subtitle=f"{data['bridge']} · {case or 'All reviewed ULS cases'} · dedicated concrete-only source",
+                  extent=extent,scope=scope)
+
+
 def principal_chart(review,stage,case,extent=None,scope=None):
     rows=sorted((a for a in review["rows"] if (a["Stage"],a["Case"])==(stage,case)),
                 key=lambda a:cut_order((a["Station (m)"],a["Cut"],a["Side"])))
@@ -217,7 +250,7 @@ def show(fig,key,caption="",*,report_context=False):
     cfg=plotly_config_for_view_mode("report" if report_context else "interactive")
     cfg={**cfg,"toImageButtonOptions":{**cfg["toImageButtonOptions"],"filename":key,"width":1440,"height":560,"scale":1}}
     with st.container(border=True):
-        st.markdown('<div class="canvas-head"><div class="small-muted">BG40 R10 result-figure standard</div>'
+        st.markdown('<div class="canvas-head"><div class="small-muted">Engineering response diagrams</div>'
                     '<div class="canvas-pill">'+("Report preview" if report_context else "Interactive review")+'</div></div>',unsafe_allow_html=True)
         st.plotly_chart(fig,use_container_width=True,config=cfg,key=key)
         if caption:st.caption(caption)
@@ -229,7 +262,7 @@ def png(fig):
     """
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.ticker import FuncFormatter, MaxNLocator
+    from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
     from matplotlib.colors import to_rgba
     f=Figure(figsize=(7.2,3.3),layout="constrained",dpi=220);FigureCanvasAgg(f);ax=f.subplots()
     def col(c,default=BLUE):
@@ -255,22 +288,31 @@ def png(fig):
     for s in fig.layout.shapes:
         if s.type=="rect":ax.axvspan(s.x0,s.x1,color="#e6e9ed",alpha=.6,zorder=0)
         elif s.type=="line" and s.y0==s.y1:ax.axhline(s.y0,color=col(s.line.color,"#303030"),lw=.8,ls="--" if s.line.dash=="dash" else "-")
-    ax.axhline(0,color="#303030",lw=.8,zorder=2)
+    ax.axhline(0,color="#202020",lw=1.0,zorder=2)
     import textwrap
     title="\n".join(textwrap.fill(a,width=95) for a in clean(fig.layout.title.text).splitlines())
     ax.set_title(title,fontsize=9.0,fontweight="bold",pad=8)
     ax.set_xlabel(clean(fig.layout.xaxis.title.text),fontsize=8.5)
     ax.set_ylabel(clean(fig.layout.yaxis.title.text),fontsize=8.5)
-    ax.set_axisbelow(True);ax.grid(True,color="#d8dde2",lw=.55)
-    for sp in ax.spines.values():sp.set_color("#aab4bf");sp.set_linewidth(.65)
+    ax.set_axisbelow(True);ax.grid(True,color="#d8dde2",lw=.55,ls=":")
+    for sp in ax.spines.values():sp.set_color("#74818e");sp.set_linewidth(.65)
     ax.tick_params(labelsize=7.8)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v,p:f"{v:,.4g}" if abs(v)<1 else f"{v:,.2f}".rstrip("0").rstrip(".")))
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=6,steps=[1,2,2.5,5,10]))
+    if isinstance(fig.layout.xaxis.dtick,(int,float)) and fig.layout.xaxis.dtick>0 and fig.layout.xaxis.type!="log":
+        ax.xaxis.set_major_locator(MultipleLocator(fig.layout.xaxis.dtick))
+    if fig.layout.xaxis.type=="log":ax.set_xscale("log")
     if fig.layout.xaxis.range:ax.set_xlim(*fig.layout.xaxis.range)
     if fig.layout.yaxis.range:ax.set_ylim(*fig.layout.yaxis.range)
+    elif fig.layout.yaxis.autorange=="reversed":ax.invert_yaxis()
     for a in fig.layout.annotations:
         if a.xref=="paper" and a.yref=="paper":
             ax.text(a.x,min(.98,a.y),clean(a.text),transform=ax.transAxes,ha="center",va="top",fontsize=7,color=WARN)
+        elif a.showarrow and a.xref in (None,"x") and a.yref in (None,"y"):
+            ax.annotate(clean(a.text),(a.x,a.y),xytext=((a.ax or 0)*.6,-(a.ay or -20)*.6),
+                        textcoords="offset points",ha="center",fontsize=7,
+                        color=col(a.font.color,INK),arrowprops=dict(arrowstyle="-",lw=.6,color=col(a.arrowcolor,INK)),
+                        bbox=dict(facecolor="white",edgecolor="none",alpha=.9,pad=1))
     handles,labels=ax.get_legend_handles_labels()
     if handles:ax.legend(handles,labels,loc="upper center",bbox_to_anchor=(.5,-.24),ncol=min(3,len(handles)),fontsize=7,frameon=False)
     b=BytesIO();f.savefig(b,format="png",dpi=220);b.seek(0);f.clear();return b

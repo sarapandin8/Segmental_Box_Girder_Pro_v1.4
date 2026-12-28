@@ -11,7 +11,7 @@ import math
 from html import escape
 import plotly.graph_objects as go
 from core.flexure_figures import cut_order
-from visualization.figure_system import apply_engineering_figure_layout, ENGINEERING_FIGURE_COLORS
+from visualization.figure_system import apply_engineering_figure_layout, ENGINEERING_FIGURE_COLORS, apply_response_format
 
 from visualization.report_span_figures import BLUE, ORANGE, WARN, envelope
 
@@ -124,7 +124,7 @@ def _layout(fig, view, title, ylabel):
     fig.update_yaxes(automargin=True,tickformat=",~g",zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb")
     fig.update_xaxes(gridcolor="#e0e5eb")
     _extent(fig,view)
-    return fig
+    return apply_response_format(fig)
 
 def _direction_label(view, prefix, face):
     return f"{prefix} · {face}" if view["face"]=="Both" else prefix
@@ -146,6 +146,12 @@ def _trace_marker(fig, view, r, field, name, color, symbol, *, signed=False):
                    for f in ("Mu (kN·m)","Mr bound (kN·m)")),default=0.)
         if val>=0 and val>0.10*scale:ay=24
     if field=="Mr bound (kN·m)" and val<0:ay=24
+    if signed and view["face"]=="Both":
+        # Axis is positive-down. Put labels toward the interior, not past
+        # extrema, and separate coincident demand/capacity station labels.
+        ay=-25 if val>=0 else 25
+        if .15*view["span_m"] <= x <= .85*view["span_m"]:
+            ax=-70 if field=="Mu (kN·m)" else 70
     txt="Gov. Mu" if field=="Mu (kN·m)" else f"D/C {r['D/C']:.3f}"
     fig.add_annotation(x=x,y=val,text=txt,showarrow=True,arrowhead=0,ax=ax,ay=ay,
                        font=dict(size=11,color=color),bgcolor="rgba(255,255,255,.88)",
@@ -160,7 +166,7 @@ def moment_chart(view):
         envelope(fig,x,lo,hi,names=("Mu envelope min","Mu envelope max"),lo_custom=lc,hi_custom=hc)
     for face in view["faces"]:
         sg=_sign(view,face)
-        for label,field,color,dash in (("Mu","Mu (kN·m)",DEMAND,"solid"),("Mr bound","Mr bound (kN·m)",RESISTANCE,"dash")):
+        for label,field,color,dash in (("Mu","Mu (kN·m)",DEMAND,"solid"),("Mr bound","Mr bound (kN·m)",RESISTANCE,"solid")):
             if field=="Mu (kN·m)" and view.get("bounds") is not None:continue
             raw=_arr(view,face,field)
             if not any(_valid(v) for v in raw):continue
@@ -189,10 +195,11 @@ def moment_chart(view):
             mode="markers",name="Unresolved resistance",marker=dict(color=WARN,symbol="x",size=10),
             cliponaxis=False,customdata=[[r["Cut"],r["Side"],r["Compression face"]] for r in rr],
             hovertemplate="x=%{x:.3f} m · cut %{customdata[0]} %{customdata[1]}<br>%{customdata[2]} · no positive capacity in scope<extra></extra>"))
-    ylabel="Signed moment by compression face (kN·m)" if view["face"]=="Both" else "Moment magnitude (kN·m)"
+    ylabel="Signed moment (kN·m; positive down)" if view["face"]=="Both" else "Moment magnitude (kN·m)"
     _layout(fig,view,"ULS flexure — demand and resistance bound",ylabel)
-    if view["face"]!="Both":fig.update_yaxes(rangemode="tozero")
-    fig.add_hline(y=0,line_color="#303030",line_width=1)
+    if view["face"]=="Both":apply_response_format(fig,positive_down=True)
+    else:fig.update_yaxes(rangemode="tozero")
+    fig.add_hline(y=0,line_color="#202020",line_width=1.2,layer="below")
     return fig
 
 def utilization_chart(view):

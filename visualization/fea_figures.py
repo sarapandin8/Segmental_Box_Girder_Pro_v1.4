@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 from visualization.report_span_figures import BLUE, FILL
 from visualization.figure_system import (
     ENGINEERING_FIGURE_COLORS,
-    apply_engineering_figure_layout,
+    apply_engineering_figure_layout, apply_response_format,
 )
 
 FORCE_COMPONENT_META: dict[str, dict[str, str]] = {
@@ -343,7 +343,8 @@ def _component_envelope_figure(
     )
     fig.update_yaxes(zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb",tickformat=",~g")
     fig.update_xaxes(gridcolor="#e0e5eb")
-    return fig
+    if component=="M3":fig.update_yaxes(title_text=meta["axis"]+" — positive down")
+    return apply_response_format(fig,positive_down=(component=="M3"))
 
 
 def uls_component_envelope_figure(
@@ -579,7 +580,8 @@ def transfer_component_figure(
     )
     fig.update_yaxes(zeroline=True,zerolinecolor="#303030",zerolinewidth=1.3,gridcolor="#e0e5eb",tickformat=",~g")
     fig.update_xaxes(gridcolor="#e0e5eb")
-    return fig
+    if component=="M3":fig.update_yaxes(title_text=meta["axis"]+" — positive down")
+    return apply_response_format(fig,positive_down=(component=="M3"))
 
 
 __all__ = [

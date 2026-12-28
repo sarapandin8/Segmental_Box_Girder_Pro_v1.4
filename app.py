@@ -177,7 +177,7 @@ from core.wind_regions import (
     wind_group_from_province_area,
     wind_province_options,
 )
-from visualization.figure_system import figure_view_badge_text, plotly_config_for_view_mode
+from visualization.figure_system import figure_view_badge_text, plotly_config_for_view_mode, apply_response_format
 from visualization.fea_figures import (
     FORCE_COMPONENT_META,
     component_envelope_frame,
@@ -1258,6 +1258,21 @@ def show_plotly(fig, *, report_context: bool = False) -> None:
     st.plotly_chart(fig, use_container_width=True, config=config)
 
 
+def show_diagnostic_chart(fig, key, *, positive_down=False, horizontal=False):
+    """Style temporary numerical plots without changing or adopting the data."""
+    fig.update_layout(paper_bgcolor="#ffffff",plot_bgcolor="#ffffff",
+                      font=dict(family="Arial, sans-serif",color="#172033",size=12),
+                      colorway=["#173f91","#16868c","#c97825","#7857a6","#64748b"],
+                      margin=dict(l=65,r=30,t=35,b=95))
+    apply_response_format(fig,positive_down=positive_down,include_zero=not horizontal)
+    if positive_down:
+        fig.update_yaxes(title_text=str(fig.layout.yaxis.title.text or "Moment")+" — positive down")
+    if horizontal:
+        fig.update_xaxes(zeroline=True,zerolinecolor="#202020",zerolinewidth=1.5)
+        fig.update_yaxes(zeroline=False,tickformat=None)
+    st.plotly_chart(fig,use_container_width=True,config=current_plotly_config(),key=key)
+
+
 def small_context(title: str, value: str, note: str = "") -> None:
     st.markdown(
         f"""
@@ -1303,7 +1318,6 @@ def workflow_dataframe(workflow: list[dict[str, str]]) -> pd.DataFrame:
 def material_derived() -> dict[str, Any]:
     m = D["materials"]
     p = D["prestress"]
-    fc = float(m["fc_mpa"])
     fpu = float(m["fpu_mpa"])
     strand_area = float(m["strand_area_mm2"])
     strands = int(p["strands_per_tendon"])
@@ -1315,8 +1329,6 @@ def material_derived() -> dict[str, Any]:
         per = basis["average_area_mm2"] if basis["ready"] else None
         total = basis["total_area_mm2"] if basis["ready"] else None
     return {
-        "Ec_calc_mpa": 4734.0 * sqrt(fc),
-        "fr_calc_mpa": 0.63 * sqrt(fc),
         "fpy_calc_mpa": 0.90 * fpu,
         "Aps_per_tendon_calc_mm2": per,
         "Aps_total_calc_mm2": total,
@@ -2370,21 +2382,49 @@ def page_criteria_loads(sub: str) -> None:
         st.markdown("### 1.2 Material Properties")
         t1, t2, t3 = st.tabs(["Concrete", "Reinforcing Steel", "Prestressing Strand"])
         with t1:
-            c1, c2, c3, c4 = st.columns(4)
+            from core.concrete_properties import (MODES, PROJECT_VALUES, CODE_ESTIMATES,
+                                                  mode, update_materials, reference_discrepancies)
+            epoch=int(st.session_state.get("project_widget_epoch",0))
+            c1,c2,c3=st.columns(3)
             with c1:
-                editable_value(["materials", "fc_mpa"], "f′c (MPa)", 1.0)
-                editable_value(["materials", "fci_mpa"], "f′ci at stressing (MPa)", 1.0)
+                editable_value(["materials","fc_mpa"],"f′c (MPa)",1.0)
             with c2:
-                editable_value(["materials", "gamma_c_kn_m3"], "γc (kN/m³)", 0.1)
+                editable_value(["materials","fci_mpa"],"f′ci at stressing (MPa)",1.0)
             with c3:
-                D["materials"]["Ec_mpa"] = st.number_input("Ec used (MPa)", value=float(D["materials"]["Ec_mpa"]), step=100.0)
-            with c4:
-                D["materials"]["fr_mpa"] = st.number_input("fr used (MPa)", value=float(D["materials"]["fr_mpa"]), step=0.01, format="%.2f")
-            st.dataframe(pd.DataFrame([
-                ["Ec = 4734√f′c", md["Ec_calc_mpa"], D["materials"]["Ec_mpa"], "MPa"],
-                ["fr = 0.63√f′c", md["fr_calc_mpa"], D["materials"]["fr_mpa"], "MPa"],
-                ["Stress block factor β1", D["materials"]["beta1"], D["materials"]["beta1"], "-"],
-            ], columns=["Calculated item", "App calculated", "Report / used", "Unit"]), use_container_width=True, hide_index=True)
+                editable_value(["materials","gamma_c_kn_m3"],"γc (kN/m³)",0.1)
+            selected=st.radio("Ec / fr basis",MODES,index=MODES.index(mode(D)),
+                              horizontal=True,key=f"concrete_basis__{epoch}",
+                              help="Project / measured retains your adopted values. AASHTO estimates automatically follow f′c; a nominal density estimate is explicitly identified when required.")
+            try:
+                ref,changed=update_materials(D,selected)
+            except (ValueError,TypeError,ArithmeticError) as exc:
+                ref=None
+                st.error("Concrete estimate unavailable — "+str(exc))
+            c1,c2,c3=st.columns(3)
+            if selected==PROJECT_VALUES:
+                with c1:editable_value(["materials","Ec_mpa"],"Ec used (MPa)",100.0)
+                with c2:editable_value(["materials","fr_mpa"],"fr used (MPa)",0.01,fmt="%.3f")
+            else:
+                # Do not restore stale manual widget state on switching modes.
+                for field in ("Ec_mpa","fr_mpa"):
+                    st.session_state.pop(f"project_number__{epoch}__materials__{field}",None)
+                with c1:st.metric("Ec used (MPa)",f"{D['materials']['Ec_mpa']:,.2f}")
+                with c2:st.metric("fr used (MPa)",f"{D['materials']['fr_mpa']:.3f}")
+            with c3:st.metric("Stress block β1",f"{D['materials']['beta1']:.5f}")
+            if ref is not None:
+                st.dataframe(pd.DataFrame([
+                    ["Ec · 5.4.2.4-1",ref["Ec_mpa"],D["materials"]["Ec_mpa"],"MPa"],
+                    ["fr · 5.4.2.6 (λ=1)",ref["fr_mpa"],D["materials"]["fr_mpa"],"MPa"],
+                    ["β1 · 5.6.2.2",ref["beta1"],D["materials"]["beta1"],"—"],
+                    ["α1 · 5.6.2.2",ref["alpha1"],ref["alpha1"],"—"],
+                ],columns=["Calculated item","AASHTO reference","Report / used","Unit"]),use_container_width=True,hide_index=True)
+                if ref["nominal_density"]:
+                    st.warning(f"DL unit weight {ref['wc_actual_kcf']:.5f} kcf is outside Eq. 5.4.2.4-1 (0.090–0.155 kcf). Ec reference uses nominal 0.145 kcf, K1=1, for review; actual γc remains unchanged. Use measured/project Ec where available.")
+                if selected==PROJECT_VALUES and reference_discrepancies(D["materials"],ref):
+                    st.info("Stored Ec/fr differ from today's code estimate. This may be intentional; verify the project basis or select AASHTO normal-weight estimates to update both automatically.")
+                if changed:
+                    st.info("Derived material values updated. Recalculate Section 4 and review imported FEA / downstream checks before using results.")
+            st.caption("f′ci is independent of f′c. Section 4 uses its own stressing-age Eci. Changing material strength does not update external CSiBridge FEA forces.")
         with t2:
             df = pd.DataFrame([
                 ["SR24", "TIS 20", "≤ 9 mm", 240],
@@ -10233,9 +10273,9 @@ def _render_tendon_response_audit(result, trial_factor):
         frame=pd.DataFrame(audit["rows"])
         fig=go.Figure()
         for col in ["After Seating (kN)","PT-only (kN)","Scaled PT observed (kN)","Permanent-state total (kN)"]:
-            fig.add_trace(go.Scatter(x=frame["Distance (m)"],y=frame[col],name=col,mode="lines",connectgaps=True))
+            fig.add_trace(go.Scatter(x=frame["Distance (m)"],y=frame[col],name=col,mode="lines",connectgaps=False))
         fig.update_layout(xaxis_title="Arc distance (m)",yaxis_title="Tendon tension (kN)",height=370,legend=dict(orientation="h"))
-        st.plotly_chart(fig,use_container_width=True,key=key+"_chart")
+        show_diagnostic_chart(fig,key+"_chart")
         st.dataframe(pd.DataFrame(audit["sources"]),hide_index=True,width="stretch")
         st.download_button("Download response review CSV",frame.to_csv(index=False).encode("utf-8-sig"),"tendon_response_review.csv","text/csv",key=key+"_download")
         st.warning("Partial coverage: 1 of "+str(len(tendons))+" adopted tendons. Check local force drops and modeling assumptions. Do not scale this tendon to the whole system; all adopted tendon curves and a consistent model are needed for a revised common SLS trial factor. Imports are temporary review inputs, not saved project sources.")
@@ -10318,7 +10358,7 @@ def _render_batch_tendon_response_audit(result, trial_factor):
         for label in ["App target Pe (kN)","CSI final Pe (kN)","Unscaled permanent Pe (kN)"]:
             fig.add_trace(go.Bar(x=frame["Tendon"],y=frame[label],name=label))
         fig.update_layout(barmode="group",yaxis_title="Mean tendon force (kN)",height=380,legend=dict(orientation="h"))
-        st.plotly_chart(fig,use_container_width=True,key=key+"_chart")
+        show_diagnostic_chart(fig,key+"_chart")
         st.dataframe(pd.DataFrame(audit["sources"]),hide_index=True,width="stretch")
         st.download_button("Download batch response review CSV",frame.to_csv(index=False).encode("utf-8-sig"),"csi_batch_response_review.csv","text/csv",key=key+"_download")
         _render_spatial_pt_review(audit, prefixes, actual_id, key)
@@ -10355,11 +10395,11 @@ def _render_spatial_pt_review(batch, cases, revision, key):
     for col in ("Concrete compression (kN)","Projected tendon tension (kN)"):
         fig.add_trace(go.Scatter(x=cuts["Station (m)"],y=cuts[col],mode="lines+markers",name=col,customdata=cuts[["Cut","Side","Interpolated tendons"]],hovertemplate="%{x:.4f} m · %{y:,.2f} kN<br>Cut %{customdata[0]} %{customdata[1]}<br>Interpolated %{customdata[2]}<extra></extra>"))
     fig.update_layout(height=370,xaxis_title="Station (m)",yaxis_title="Positive force magnitude (kN)",legend=dict(orientation="h"))
-    st.plotly_chart(fig,use_container_width=True,key=key+"_spatial_chart")
+    show_diagnostic_chart(fig,key+"_spatial_chart")
     fig2=go.Figure(go.Scatter(x=cuts["Station (m)"],y=cuts["Signed sum P + Tcos (kN)"],mode="lines+markers",name="Signed residual"))
     fig2.add_hline(y=0,line_dash="dot")
     fig2.update_layout(height=260,xaxis_title="Station (m)",yaxis_title="P + ΣTcos (kN)")
-    st.plotly_chart(fig2,use_container_width=True,key=key+"_spatial_residual")
+    show_diagnostic_chart(fig2,key+"_spatial_residual")
     mid=0.5*float(full["To (m)"])
     near=cuts.loc[(cuts["Station (m)"]-mid).abs()<=((cuts["Station (m)"]-mid).abs().min()+1e-9)]
     st.markdown("**Midspan / nearest actual cuts**")
@@ -10431,7 +10471,7 @@ def _render_section_factor_review(result, standalone_factor):
             for col in cols:fig.add_trace(go.Scatter(x=frame["Station (m)"],y=frame[col],name=col,mode="lines"))
             fig.add_vrect(x0=a["fit_start_m"],x1=a["fit_end_m"],fillcolor="#D4E7F6",opacity=.18,line_width=0)
             fig.update_layout(xaxis_title="Station (m); Before/After retained",yaxis_title=ylabel,height=360,legend=dict(orientation="h"))
-            st.plotly_chart(fig,use_container_width=True,key=key+"_"+ylabel)
+            show_diagnostic_chart(fig,key+"_"+ylabel,positive_down=ylabel.startswith("M3"))
     with t3:
         st.caption("fcgp is a prismatic major-axis stress estimate at the projected tendon centroid; lateral bending, end-zone stress concentration and actual stage restraint are not represented.")
         st.dataframe(frame,hide_index=True,width="stretch")
@@ -10661,7 +10701,7 @@ def _render_loss_engineering_audit(result):
         if key in st.session_state:
             frame=pd.DataFrame(st.session_state[key])
             st.dataframe(frame,hide_index=True,width="stretch")
-            st.plotly_chart(go.Figure(go.Bar(x=frame["Net loss (%)"],y=frame["Scenario"],orientation="h")).update_layout(height=350,xaxis_title="Net loss / Pj (%)",yaxis=dict(autorange="reversed")),use_container_width=True,key=key+"_plot")
+            show_diagnostic_chart(go.Figure(go.Bar(x=frame["Net loss (%)"],y=frame["Scenario"],orientation="h")).update_layout(height=350,xaxis_title="Net loss / Pj (%)",yaxis=dict(autorange="reversed")),key+"_plot",horizontal=True)
             st.download_button("Download sensitivity review CSV",frame.to_csv(index=False).encode("utf-8-sig"),"loss_sensitivity_review.csv","text/csv")
             st.caption("The app-only factor in a scenario is relative to that scenario's own initial PT force. Do not use it with a CSI model using different friction or stage assumptions.")
     
@@ -12627,6 +12667,54 @@ def _render_flexure_governing_trace(r,row):
     else:st.warning("No valid equilibrium with 0 < c < dp at one or both axial endpoints. No capacity value is substituted.")
 
 
+def _render_csi_flexure_benchmark(r, key):
+    """External Design/Rating reference: never modifies the independent review."""
+    from core.csi_flexure_benchmark import parse, compare, sensitivity_at_row, bonded_formula_probe
+    from visualization.csi_flexure_benchmark import comparison_chart
+    from core.csi_flexure_benchmark_report import build_report
+    from visualization.report_span_figures import png
+    with st.expander("CSiBridge flexure benchmark — optional comparison", expanded=False):
+        st.caption("Export Bridge Super Design AASHTOLRFD14 06 - CBoxFlexure and Design Result Status in one Excel workbook (kN, m). The active bridge, Cut ID, Before/After and station origin must reconcile. This is external reference only, never substituted for app resistance.")
+        upload=st.file_uploader("CSI Flexural Check workbook",type=["xlsx"],key=key+"_csi_workbook")
+        if upload is None:return
+        try:
+            parsed=parse(upload.getvalue(),D["project"]["bridge_object"])
+            b=compare(parsed,D["fea_results"]["stage_imports"]["uls"],r)
+            g=b["csi_governing"];a=b["app_governing"]
+            sensitivity=sensitivity_at_row(r,a) if a is not None else None
+            dc=max(g["CSI_DC_Pos"] or 0,g["CSI_DC_Neg"] or 0)
+            invert=st.checkbox("CSI convention — positive moment downward",value=True,key=key+"_csi_sign")
+            st.caption(f"{b['bridge']} · {b['request']} · {len(b['rows'])} matched cuts · CSI station offset {b['offset']:.5f} m · {len(b['cases'])} imported app cases.")
+            st.warning("CSI AASHTO 2014 Design/Rating vs app AASHTO 2020 restricted P–M3. Different demand definitions, material or tendon methods may apply. No code acceptance inferred.")
+            col1,col2,col3=st.columns(3)
+            with col1:card("CSI MAX EVALUATED D/C",f"{dc:.3f}" if dc>0 else "N/A",f"Cut {g['Cut']} {g['Location']} · {b['csi_unresolved']} demanded cut(s) with zero resistance","neutral")
+            with col2:card("APP MAX EVALUATED D/C",f"{a['D/C']:.3f}" if a else "N/A",f"Cut {a['Cut']} {a['Side']}" if a else "No evaluated ratio","warn")
+            with col3:card("CSI / APP f′c",f"{g['FcConc']/1000:.1f} / {b['app_fc']:.1f} MPa","CSI governing cut / app material","neutral")
+            fig=comparison_chart(b,invert=invert)
+            with st.container(border=True):
+                st.markdown("**Flexure demand and resistance — CSI benchmark**")
+                st.plotly_chart(fig,use_container_width=True,config=current_plotly_config(),key=key+"_csi_plot")
+                st.caption("CSI resistances are imported (negative resistance drawn below/above according to axis convention). App bound is shown only at the demand-governing case where evaluated; missing capacity remains a gap. Raw app M3 is the envelope of available imported strength cases—not CSI Design/Rating demand.")
+            fields=["Cut","x","Location","Station","DemandMax","AppDemandMax","DeltaMax","ComboMax","AppComboMax","AppAtCSIComboMax","DemandMin","AppDemandMin","DeltaMin","ComboMin","AppComboMin","AppAtCSIComboMin","ResistPos","AppMrPos","ResistNeg","AppMrNeg","PhiFactor","FcConc","EqFpsForPos","EqFpsForNeg","CSI_DC_Pos","CSI_DC_Neg","CSI_unresolved"]
+            with st.expander("Matched cuts and controlling combinations"):
+                show_engineering_table(pd.DataFrame(b["rows"])[fields].fillna("—"))
+            if a:
+                matched=next((x for x in b["rows"] if x["Cut"]==a["Cut"] and x["Location"]==a["Side"]),None)
+                if matched:
+                    probe=bonded_formula_probe(matched)
+                    if probe and probe["fps_match"] and probe["mr_match"]:
+                        st.info(f"CSI reverse-check at app governing cut: bonded-form fpu(1 − k c/dp) = {probe['fps_mpa']:,.2f} MPa; reconstructed Mr = {probe['Mr']:,.2f} kN·m. Both agree with the exported results. Bonding Type and loss coefficients are distinct: wobble k=0 is not unbonded design. Do not apply the bonded-form resistance to external unbonded tendons.")
+            if sensitivity:
+                st.info(f"Diagnostic only at app governing cut: conditional φ=0.90, no wall multiplier → Mr={sensitivity['Mr']:,.2f} kN·m, D/C={sensitivity['dc']:.3f}. Recomputed equilibrium, not adopted design. Tension-controlled classification and code applicability still require verification.")
+            c1,c2,c3=st.columns(3)
+            with c1:st.download_button("Export comparison CSV",pd.DataFrame(b["rows"]).to_csv(index=False).encode("utf-8-sig"),"CSI_flexure_benchmark.csv",key=key+"_csi_csv")
+            with c2:st.download_button("Export chart PNG",png(fig).getvalue(),"CSI_flexure_benchmark.png",key=key+"_csi_png")
+            with c3:st.download_button("Export benchmark Word",build_report(b,sensitivity,invert),"CSI_flexure_benchmark.docx",key=key+"_csi_doc")
+        except (ValueError,KeyError,TypeError,ArithmeticError,OSError,IndexError) as exc:
+            st.error("Benchmark not evaluated — "+str(exc))
+        except Exception:
+            st.error("Benchmark workbook could not be read or rendered. Export the original CSI tables as XLSX and check the source.")
+
 def _render_uls_flexure_result(r, *, chart=False, key="uls"):
     from visualization.flexure_figures import span_view, moment_chart, utilization_chart, cut_table
     st.caption(f"{r['included_cuts']}/{r['total_cuts']} actual cuts per selected case · {len(r['summaries'])} cases · x={r['config']['start_m']:.3f}–{r['config']['end_m']:.3f} m. Excluded cases: {', '.join(r['excluded_cases']) or 'None'}.")
@@ -12641,6 +12729,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
     # An unresolved case has priority. It is never labeled a valid maximum.
     gov_case=max(r["summaries"],key=lambda s:float("inf") if s["No solution"] else (s["D/C"] if s["D/C"] is not None else -1.))["Case"]
     if chart:
+        _render_csi_flexure_benchmark(r,key)
         c1,c2=st.columns([2,2])
         with c1:case=st.selectbox("Source strength case",cases,index=cases.index(gov_case),key=key+"_case")
         with c2:face=st.radio("Compression face",["Both","Top","Bottom"],horizontal=True,key=key+"_face",
@@ -12662,7 +12751,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
         with c:card("GOV. DEMAND |Mu|",f"{mu['Mu (kN·m)']:,.1f} kN·m" if mu else "N/A",
                     f"x={mu['Station (m)']:.3f} m · {mu['Compression face']}" if mu else "No directional demand","neutral")
         with d:card("REVIEW COVERAGE",f"{view['applicable']}/{len(view['keys'])}",f"{len(view['missing'])} N/A cut(s) · {len(view['unresolved'])} unresolved face row(s)","warn" if view["unresolved"] else "neutral")
-        st.caption("Both (signed): Top compression plotted above zero; Bottom below zero. This is a display convention, not the raw CSI M3 sign. Individual face views use magnitudes.")
+        st.caption("Both (signed): Top compression is positive (plotted downward); Bottom is negative (plotted upward). The axis is reversed for bending only; numerical results are unchanged. Individual face views use magnitudes.")
         if view["missing"]:
             st.info(f"{len(view['missing'])} actual cut(s) have no demand in the selected compression direction. Grey open circles on the moment baseline identify N/A cuts only; no capacity or D/C was calculated for them.")
         if view["unresolved"]:
@@ -12670,7 +12759,7 @@ def _render_uls_flexure_result(r, *, chart=False, key="uls"):
         excluded=view["start_m"]>1e-8 or view["end_m"]<view["span_m"]-1e-8
         scope_note=" Grey end areas fall outside the selected review interval." if excluded else ""
         _render_flexure_canvas(moment_chart(view),title="Flexural demand and resistance",number="6.3a",
-            caption="Blue/cyan: actual signed M3 min/max envelope in Both; directional magnitude in Top/Bottom. Orange Mr is the reviewed P–M3 lower bound only where evaluated, not general φMn. Before/After cuts and gaps are retained."+scope_note,view=view,key=key+"_chart")
+            caption="Blue/cyan: actual signed M3 min/max envelope in Both; directional magnitude in Top/Bottom. Orange Mr is the reviewed P–M3 lower bound only where evaluated, not general φMn. Positive moment is downward in Both. Before/After cuts and gaps are retained."+scope_note,view=view,key=key+"_chart")
         _render_flexure_canvas(utilization_chart(view),title="Utilization along span",number="6.3b",
             caption="D/C = Mu / Mr bound for evaluated faces only. The orange dashed line is the 1.0 review limit. No resistance or D/C is substituted for N/A or unresolved cuts."+scope_note,view=view,key=key+"_dc")
         with st.expander("Selected cut results — full cut coverage",expanded=False):

@@ -149,9 +149,9 @@ def response_axes(ax, ylabel, xlabel="Station (m)"):
     """Plot conventions only — not a recreation of the CSI application UI."""
     ax.set_facecolor("white")
     ax.set_axisbelow(True)
-    ax.grid(True, color="#d0d0d0", linewidth=.65)
+    ax.grid(True, color="#d9dfe5", linewidth=.65, linestyle=":")
     for spine in ax.spines.values():
-        spine.set_color("#a0a0a0")
+        spine.set_color("#74818e")
         spine.set_linewidth(.65)
     ax.tick_params(colors="#444444", labelsize=8)
     ax.set_xlabel(xlabel, fontsize=9)

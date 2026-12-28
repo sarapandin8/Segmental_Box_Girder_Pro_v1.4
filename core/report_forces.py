@@ -118,7 +118,7 @@ def _figure(d):
     for ax,k in zip(axes.flat,FORCE_COMPONENTS):
         title,unit=META[k]; v=d["components"][k]
         response_axes(ax,unit)
-        ax.set_title(title,fontsize=10,loc="left",fontweight="bold")
+        ax.set_title(title+(" · positive down" if k=="M3" else ""),fontsize=10,loc="left",fontweight="bold")
         ax.axhline(0,color="#303030",linewidth=1.0)
         if not d["single"]:
             ax.fill_between(x,v["lo"],v["hi"],color=ENVELOPE_FILL,alpha=.65)
@@ -126,10 +126,11 @@ def _figure(d):
             ax.plot(x,v["lo"],color=ENVELOPE_BLUE,lw=1.05,ls="-",marker=".",ms=2.4,label="Lower")
         else:ax.plot(x,v["lo"],color=ENVELOPE_BLUE,lw=1.1,marker=".",ms=3)
         fmt=ScalarFormatter(useOffset=False);fmt.set_scientific(False);ax.yaxis.set_major_formatter(fmt)
-        ax.yaxis.set_major_locator(MaxNLocator(5))
-        ax.xaxis.set_major_locator(MaxNLocator(5))
+        ax.yaxis.set_major_locator(MaxNLocator(5,steps=[1,2,2.5,5,10]))
+        ax.xaxis.set_major_locator(MaxNLocator(6,steps=[1,2,2.5,5,10]))
         if x[0]!=x[-1]:ax.set_xlim(x[0],x[-1])
         if ax in axes[0]:ax.set_xlabel("")
+        if k=="M3":ax.invert_yaxis()
         if k=="P" and not d["single"]:ax.legend(fontsize=7,loc="best")
     s=BytesIO();f.savefig(s,format="png",dpi=210);f.clear();s.seek(0);return s
 
@@ -138,7 +139,7 @@ def add_forces(doc,project,table,readiness,handoff_status_text):
     """Source-only stage displays; design gates remain separate."""
     chapter(doc,5)
     doc.add_heading("5.1 Analysis results and source trace",2)
-    doc.add_paragraph("Imported CSiBridge Bridge Object Forces, native signs and units. Source-integrity review does not confirm load combination coefficients, Include Tendon Forces setting, actual model or final prestress adoption. No design demand is approved by this chapter.")
+    doc.add_paragraph("Imported CSiBridge Bridge Object Forces, native signs and units (M3 axis positive downward; numerical signs unchanged). Source-integrity review does not confirm load combination coefficients, Include Tendon Forces setting, actual model or final prestress adoption. No design demand is approved by this chapter.")
     doc.add_paragraph("Prestress handoff status: "+handoff_status_text)
     src=project.get("fea_results",{}).get("stage_imports",{})
     bridge=project.get("project",{}).get("bridge_object","")

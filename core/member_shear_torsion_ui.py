@@ -7,7 +7,7 @@ from core.uls_source_roles import validate_concrete_uls_role, audit_uls_pair
 from core.member_shear_torsion import current, save, context
 from core.shear_torsion_figures import ordered_rows
 
-def show_result(rec, sub="7.1 Basis"):
+def show_result(rec, sub="7.1 Basis", project=None):
     r=rec["result"];q=r["requirements"]
     st.markdown("### "+r["status"])
     a,b,c=st.columns(3)
@@ -25,9 +25,18 @@ def show_result(rec, sub="7.1 Basis"):
     else:st.info("No current actual reinforcement comparison. Requirements only.")
     audit=r["numeric_audit"]
     st.caption(f"Numerical cross-check: {audit['case_cut_checks']:,} case/cut groups · {audit['corner_checks']:,} independent component corners · US customary conversion. Not a separate design model.")
-    from visualization.report_span_figures import member_chart, show as show_report_span
+    from visualization.report_span_figures import member_chart, member_force_chart, show as show_report_span
     choices=[None]+sorted({row["case"] for row in r["rows"]})
     case=st.selectbox("Plot case",choices,format_func=lambda x:"Per-cut envelope across cases" if x is None else x,key="member_chart_case_"+sub)
+    if project is not None and sub in ("7.3 Shear Check","7.4 Torsion Check"):
+        component="V2" if sub=="7.3 Shear Check" else "T"
+        note=("Orange ±φVn,max is the reviewed concrete shear cap, not the actual reinforcement-dependent shear resistance." if component=="V2"
+              else "No standalone torsion resistance is established by this review; see combined dimension D/C and steel requirements below.")
+        try:
+            show_report_span(member_force_chart(project,r,rec["config"],component,case),f"member_force_{component}",
+                "Native signed demand at actual cuts of the dedicated concrete-only ULS source. Grey areas lie outside the reviewed B-region. "+note)
+        except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
+            st.warning("Member force diagram withheld: "+str(exc))
     kinds=("dc","transverse","al") if sub in ("7.3 Shear Check","7.4 Torsion Check","7.5 Reinforcement") else ("dc","al")
     for kind in kinds:
         show_report_span(member_chart(r,kind,case,rec["config"]),f"member_chart_{sub}_{kind}",
@@ -39,19 +48,44 @@ def show_result(rec, sub="7.1 Basis"):
         for note in r["limits"]:st.write("• "+note)
         st.write("Source SHA-256: "+r["source"]["sha256"])
 
+def _source_only_member_diagram(project, sub, epoch):
+    """Allow reviewing already imported forces before member review exists."""
+    from core.report_forces import force_stage_data
+    from visualization.force_diagrams import uls_envelope_figure
+    from visualization.report_span_figures import show
+    if sub not in ("7.3 Shear Check","7.4 Torsion Check"):
+        return
+    component="V2" if sub=="7.3 Shear Check" else "T"
+    bridge=project.get("project",{}).get("bridge_object","")
+    sources=[(project.get("joint_uls_source"),"Dedicated concrete-only ULS import"),
+             (project.get("fea_results",{}).get("stage_imports",{}).get("uls"),"Section 5 ULS import — analysis only")]
+    for payload,label in sources:
+        if not payload:continue
+        try:data=force_stage_data(payload,"uls",bridge)
+        except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):continue
+        st.caption(label+" · Source-only preview. No member resistance or design D/C until the member review is current in 7.1.")
+        selected=st.selectbox("ULS force diagram case",[None]+data["case_names"],
+            format_func=lambda v:"All imported ULS cases" if v is None else v,
+            key=f"member_source_only_{component}_{epoch}")
+        show(uls_envelope_figure(data,component,selected),f"member_source_only_{component}",
+             "Signed imported demand only. The member force basis and applicability have not been verified; do not use this plot as design acceptance.")
+        return
+
 def render_member_review(project,sub,epoch):
     st.warning("RESTRICTED MEMBER B-REGION REVIEW — NOT DRY-JOINT DESIGN OR FINAL CODE ACCEPTANCE. Local and lateral shear checks remain separate.")
     rec,status=current(project)
     if sub!="7.1 Basis":
-        if rec:show_result(rec,sub)
-        else:st.info(status+" — complete 7.1 Basis first.")
+        if rec:show_result(rec,sub,project)
+        else:
+            st.info(status+" — complete 7.1 Basis first.")
+            _source_only_member_diagram(project,sub,epoch)
         return
     from core.workflow_inputs import saved_config
     from core.workflow_ui import edit_review
     old=rec["config"] if rec else saved_config(project,"member_shear_torsion_review")
     k=f"member_st_{epoch}"
     if not edit_review(project,rec,old,save,k):
-        show_result(rec,sub);return
+        show_result(rec,sub,project);return
     st.caption("AASHTO LRFD 2020 Art. 5.12.5.3.8a-e — alternative segmental member shear/torsion procedure. Normal-weight concrete; symmetric single-cell, no torsion waiver, no assumed longitudinal PT credit.")
     if not project.get("joint_uls_source") or st.checkbox("Import / replace saved concrete-only ULS source",key=k+"_edit_source"):
         f=st.file_uploader("Dedicated concrete-only ULS workbook (member and joint)",type=["xlsx","xls"],key=k+"_file")
@@ -119,4 +153,4 @@ def render_member_review(project,sub,epoch):
     if submit:
         try:save(project,c);st.rerun()
         except (ValueError,TypeError,KeyError,ArithmeticError) as e:st.error(str(e))
-    if rec:show_result(rec)
+    if rec:show_result(rec,project=project)
